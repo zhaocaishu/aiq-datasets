@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS `ts_quotation_daily_basic` (
+  `ts_code` varchar(20) NOT NULL COMMENT '股票代码',
+  `trade_date` varchar(20) NOT NULL COMMENT '交易日期',
+  `close` float DEFAULT NULL COMMENT '当日收盘价',
+  `turnover_rate` float DEFAULT NULL COMMENT '换手率（%）',
+  `turnover_rate_f` float DEFAULT NULL COMMENT '换手率（自由流通股）',
+  `volume_ratio` float DEFAULT NULL COMMENT '量比',
+  `pe` float DEFAULT NULL COMMENT '市盈率（总市值/净利润， 亏损的PE为空）',
+  `pe_ttm` float DEFAULT NULL COMMENT '市盈率（TTM，亏损的PE为空）',
+  `pb` float DEFAULT NULL COMMENT '市净率（总市值/净资产）',
+  `ps` float DEFAULT NULL COMMENT '市销率',
+  `ps_ttm` float DEFAULT NULL COMMENT '市销率（TTM）',
+  `dv_ratio` float DEFAULT NULL COMMENT '股息率 （%）',
+  `dv_ttm` float DEFAULT NULL COMMENT '股息率（TTM）（%）',
+  `total_share` float DEFAULT NULL COMMENT '总股本 （万股）',
+  `float_share` float DEFAULT NULL COMMENT '流通股本 （万股）',
+  `free_share` float DEFAULT NULL COMMENT '自由流通股本 （万）',
+  `total_mv` float DEFAULT NULL COMMENT '总市值 （万元）',
+  `circ_mv` float DEFAULT NULL COMMENT '流通市值（万元）',
+  UNIQUE KEY `uni_ts_code_trade_date` (`ts_code`, `trade_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='每日指标';

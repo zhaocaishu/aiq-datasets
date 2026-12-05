@@ -13,6 +13,9 @@ def readme():
 
 setup(
     name="aiq-datasets",
+    extras_require={"tushare": ["requests>=2.20", "mysql-connector-python>=8.0.14"]},
+    package_data={"aiq_tushare": ["sql/*.sql"]},
+    entry_points={"console_scripts": ["aiq-tushare=aiq_tushare.cli:main"]},
     packages=find_packages(exclude=(
         'tests',
         'tools',
