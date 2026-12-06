@@ -1,6 +1,14 @@
 # AIQ-Datasets
 
-A 股量化选股的数据准备工具。`aiq-tushare` 将股票基础信息、行情和交易状态同步到 MySQL，`tools/` 下的脚本负责导出 CSV、加工分钟数据和检查数据质量。表结构与脚本依赖见[基本数据](docs/基本数据.md)，整体资产规划见[数据设计](docs/数据设计.md)。
+A 股量化选股的数据准备工具。`aiq-tushare` 将股票基础信息、行情和交易状态同步到 MySQL。下表列出配套工具，请在项目根目录用 `python3 -m` 运行。表结构与脚本依赖见[基本数据](docs/基本数据.md)，整体资产规划见[数据设计](docs/数据设计.md)。
+
+| 工具目录 | 用途 |
+| --- | --- |
+| [ingest](tools/ingest/) | 从 iFind 抓取指数日线并保存到本地 CSV |
+| [sync](tools/sync/) | 在 MySQL 表与本地 CSV、Excel 文件之间传输数据 |
+| [export](tools/export/) | 从 MySQL 生成交易日历、股票与指数日线、指数股票池等数据集 |
+| [processing](tools/processing/) | 加工本地分钟行情和历史指数成分文件 |
+| [validation](tools/validation/) | 检查 CSV 的字段缺失率和缺失交易日 |
 
 ## 安装与连接
 
@@ -73,28 +81,32 @@ aiq-tushare sync daily adj_factor --codes 000001.SZ --start 20250101 --end 20250
 
 ## 从 MySQL 导出 CSV
 
-下表中的路径均相对于 `--save_dir`。同步 `trade_cal` 后即可导出交易日历。股票特征和两类指数产物还需准备采集范围以外的表。
+下表中的路径均相对于 `--save_dir`。同步 `trade_cal` 后即可导出交易日历，同步 `daily` 后即可导出已有股票行情。两类指数产物还需准备采集范围以外的表。
 
 | 产物与脚本 | 所需数据 | 输出文件 |
 | --- | --- | --- |
-| [交易日历](tools/collection/collect_stock_calendar.py) | `trade_cal` 中的开市日期 | `calendars/trade_days.csv` |
-| [股票日线特征](tools/collection/collect_stock_features.py) | 股票列表、上述 5 项行情与资金流数据，以及外部行业表 `ts_idx_industry_cons` | `features/daily/<股票代码>.csv` |
-| [指数股票池](tools/collection/collect_index_stocks.py) | 每日成分表 `ts_idx_index_cons` 和历史名称表 `ts_bak_basic`，按同日名称剔除 ST | `universes/<指数代码>.csv` |
-| [指数日线特征](tools/collection/collect_index_features.py) | 同花顺 iFind 指数表 `ths_idx_index_daily` | `features/index/daily/<指数代码>.csv` |
+| [交易日历](tools/export/trading_calendar.py) | `trade_cal` 中的开市日期 | `calendars/trade_days.csv` |
+| [股票日线特征](tools/export/stock_daily.py) | `daily` 提供基础行情。可选的股票列表、每日指标、复权因子、限价、资金流及行业表 `ts_idx_industry_cons` 提供附加字段 | `features/daily/<股票代码>.csv` |
+| [指数成分股](tools/export/index_universe.py) | 每日成分表 `ts_idx_index_cons`，保留当日全部成分，包括 `ST` 和 `*ST` 股票 | `universes/<指数代码>.csv` |
+| [指数日线特征](tools/export/index_daily.py) | 同花顺 iFind 指数表 `ths_idx_index_daily` | `features/index/daily/<指数代码>.csv` |
 
-四个导出脚本直接读取前面配置的 MySQL 环境变量。临时切换连接时，可用 `--host`、`--user`、`--passwd` 单独覆盖对应设置。下面的命令将文件写入 `./data`，运行第二条前需先导入行业表。
+四个导出脚本直接读取前面配置的 MySQL 环境变量。临时切换连接时，可用 `--host`、`--user`、`--passwd` 单独覆盖对应设置。下面的命令将文件写入 `./data`。
 
 ```bash
-python3 -m tools.collection.collect_stock_calendar --save_dir ./data
+python3 -m tools.export.trading_calendar --save_dir ./data
 
-python3 -m tools.collection.collect_stock_features --save_dir ./data
+python3 -m tools.export.stock_daily --save_dir ./data
+
+python3 -m tools.export.index_universe --index_name 000906.SH --save_dir ./data
 ```
 
-股票与指数特征导出均查询日线，`--freq` 默认为 `daily`。传入 `5min` 只会将相同的日线数据写入另一个目录。
+股票与指数导出脚本只支持日线，`--freq daily` 可以省略。处理原始 5 分钟 CSV 请使用下方的[分钟处理脚本](tools/processing/process_stock_intraday_features.py)。
 
-**历史样本口径。** 股票日线导出仅纳入当前正常上市、名称不含 ST 且能匹配行业的主板、创业板和科创板股票。后来退市或当前戴帽的股票即使有早期行情，也会被整体排除。行业仅按股票代码关联，行业变更前后的记录可能使用同一标签。日线行情与辅助表按股票和日期做内连接，缺少任一辅助记录都会跳过当天。
+**历史行情覆盖。** `ts_quotation_daily` 中每个股票代码和交易日对应一行 CSV，按日期升序写出。后来退市、戴帽以及股票名录缺失的证券都保留已有行情。每日指标、复权因子、限价和资金流按代码和日期补充，缺表或缺行时相应字段留空。历史选股资格应在下游按决策日的成分和状态判断。
 
-指数股票池依赖同日历史名称，缺少名称的成分股也会被过滤。单独采集 `stock_st` 可以得到历史 ST 名单，当前股票池导出仍读取 `ts_bak_basic`。指数日线特征的代码列表固定在脚本中。
+行业按 `[in_date, out_date)` 匹配，空退出日表示持续有效。当天没有有效记录、分类冲突或名称无法映射时，相应行业字段留空。`Mkt_class` 仍取自股票名录快照，只在已有板块编码能匹配时填写。
+
+导出其他指数时，将 `--index_name` 换成对应指数代码即可。成分文件按交易日、股票代码排序，仅需准备该指数的每日成分记录。指数日线特征的代码列表固定在其导出脚本中。
 
 ## 分钟数据与质量检查
 
@@ -112,10 +124,40 @@ python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/featur
 
 [字段缺失率统计](tools/validation/check_stock_nan_percentage.py)汇总指定目录下 CSV 的各字段空值数和占比，结果输出到终端。[缺失交易日检查](tools/validation/check_stock_missing_data.py)默认读取 `calendars/day.csv` 和 `features/*.csv`，与上表的导出路径有差异。使用结果时还需核对停牌日期格式及样本首尾缺口。
 
+## 表与文件同步
+
+运行前，在对应脚本中配置 MySQL 连接 `DB_URI`。
+
+| 方向 | 用法 |
+| --- | --- |
+| [表 → 文件](tools/sync/table_to_file.py) | 用 `--table_name` 指定源表，`--export_file` 指定输出的 CSV 或 XLSX 文件 |
+| [文件 → 表](tools/sync/file_to_table.py) | 用 `--src_file` 指定含 iFind 原始字段的 CSV 或 Excel 文件。脚本映射列名后，将数据追加到 `ths_idx_index_daily` |
+
+```bash
+python3 -m tools.sync.table_to_file --table_name ts_basic_stock_list --export_file ./stock_list.csv
+python3 -m tools.sync.file_to_table --src_file ./ifind_index_daily.csv
+```
+
 ## 其他数据工具
 
 | 工具 | 用途与前提 |
 | --- | --- |
-| [抓取 iFind 指数数据](tools/crawler/fetch_index_features_from_ths.py) | 使用 iFind 访问 Token，将指数数据写入 CSV，供后续入库 |
-| [数据库导出](tools/operations/export_db_to_file.py) / [文件导入](tools/operations/import_file_to_db.py) | 在 MySQL 与 CSV、Excel 文件之间导入导出。运行前配置脚本中的 `DB_URI`，导入入口固定写入 `ths_idx_index_daily` |
+| [抓取 iFind 指数数据](tools/ingest/fetch_ifind_index.py) | 使用 iFind 访问 Token 将指数日线写入 CSV，供上面的文件导入命令使用 |
 | [历史指数成分加工草稿](tools/processing/process_index_constituents.py) | 根据成分详情、历史进出记录和日历生成每日成分，使用前需调整本机路径并校正历史还原逻辑 |
+
+<details>
+<summary>已有脚本和定时任务如何迁移</summary>
+
+将 `python3 -m` 后的模块名按下表替换。股票与指数日线导出的 `--freq` 只接受 `daily`，可省略。
+
+| 旧模块 | 新模块 |
+| --- | --- |
+| `tools.collection.collect_stock_calendar` | `tools.export.trading_calendar` |
+| `tools.collection.collect_stock_features` | `tools.export.stock_daily` |
+| `tools.collection.collect_index_features` | `tools.export.index_daily` |
+| `tools.collection.collect_index_stocks` | `tools.export.index_universe` |
+| `tools.operations.export_db_to_file` 或 `tools.export.table` | `tools.sync.table_to_file` |
+| `tools.crawler.fetch_index_features_from_ths` | `tools.ingest.fetch_ifind_index` |
+| `tools.operations.import_file_to_db` 或 `tools.ingest.load_ifind_index` | `tools.sync.file_to_table` |
+
+</details>

@@ -104,8 +104,8 @@ if __name__ == "__main__":
         "--freq",
         type=str,
         default="daily",
-        choices=["daily", "5min"],
-        help="Data frequency, default is daily",
+        choices=["daily"],
+        help="指数日线导出频率，默认 daily",
     )
     add_mysql_arguments(parser)
 
@@ -118,7 +118,7 @@ if __name__ == "__main__":
 
     export = ExportCodeData(args)
     try:
-        export.export_data(os.path.join(args.save_dir, "features/index", args.freq))
+        export.export_data(os.path.join(args.save_dir, "features", "index", "daily"))
     finally:
         export.close()  # 确保连接被关闭
 
