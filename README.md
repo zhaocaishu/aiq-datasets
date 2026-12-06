@@ -4,9 +4,9 @@ A 股量化选股数据工具集，支持基础数据采集、行情数据集导
 
 | 功能 | 数据来源 | 输出 |
 | --- | --- | --- |
-| [股票日线与交易日历](#股票日线与交易日历) | 同步至 MySQL 的 Tushare 基础数据 | 按股票代码分别导出的日线行情，以及仅含开市日的交易日历 |
-| [指数日线与成分股](#指数日线与成分股) | iFinD 指数行情、MySQL 每日指数成分表 | 按指数代码分别导出的日线行情和每日成分股名单 |
-| [分钟行情处理](#分钟行情处理) | 各股票的原始分钟行情文件 | 字段名称统一、采样频率与输入一致的分钟行情 CSV |
+| [股票日线与交易日历](#股票日线与交易日历) | 同步至 MySQL 的 Tushare 基础数据 | 按股票代码分文件的日线行情、仅含开市日的交易日历 |
+| [指数日线与成分股](#指数日线与成分股) | iFinD 指数行情、MySQL 每日指数成分表 | 按指数代码分文件的日线行情和每日成分股名单 |
+| [分钟行情处理](#分钟行情处理) | 按股票代码分文件的原始分钟行情 | 保留原始采样频率、字段名称统一的 CSV 文件 |
 | [数据质量检查](#数据质量检查) | 本地行情 CSV、交易日历及参考文件 | 按股票统计的缺失交易日、按字段统计的缺失行数和缺失率 |
 
 [基础数据表说明](docs/基本数据.md) · [量化选股数据资产设计](docs/数据设计.md)
@@ -38,7 +38,7 @@ MySQL 默认端口为 `3306`，默认数据库为 `stock_info`，可分别通过
 | `aiq-tushare list` | 读取本地任务定义，无需数据库连接或 API 令牌 |
 | `aiq-tushare init`、`aiq-tushare sync` | 均使用 MySQL 环境变量。`sync` 还需 `TUSHARE_TOKEN`。数据库须预先创建。建表需要 `CREATE` 权限，同步数据需要 `SELECT`、`INSERT`、`UPDATE` 权限 |
 | `tools.export.*` | 使用 MySQL 环境变量。命令行参数 `--host`、`--user` 和 `--passwd` 可分别覆盖主机、用户名和密码 |
-| `tools.sync.*` | 传输脚本通过各自的 `DB_URI` 连接 MySQL。导出时核对源数据库，导入时核对目标数据库。[表导出到文件](tools/sync/table_to_file.py) · [iFinD 文件导入表](tools/sync/file_to_table.py) |
+| `tools.sync.*` | 两个传输脚本分别通过各自的 `DB_URI` 连接 MySQL。导出时核对源数据库，导入时核对目标数据库。[表导出到文件](tools/sync/table_to_file.py) · [iFinD 文件导入表](tools/sync/file_to_table.py) |
 
 ## 股票日线与交易日历
 
@@ -58,7 +58,7 @@ aiq-tushare sync stock_basic
 aiq-tushare init suspend_d
 aiq-tushare sync suspend_d --start 20250205
 
-# 按股票代码和日期区间同步日线行情及复权因子
+# 同步指定股票在指定日期区间内的日线行情和复权因子
 aiq-tushare sync daily adj_factor --start 20250205 --end 20250207 \
   --codes 000001.SZ 600000.SH
 ```
@@ -92,7 +92,7 @@ python3 -m tools.export.stock_daily --save_dir ./data
 | `calendars/trade_days.csv` | 从 `ts_basic_trade_cal` 提取开市记录，输出交易所代码 `Exchange` 和交易日期 `Date`。[交易日历脚本](tools/export/trading_calendar.py) |
 | `features/daily/<股票代码>.csv` | 导出股票名录与日线表中同时存在的 `ts_code`。证券代码发生变更时，新旧代码分别匹配。名录中的退市、暂停上市及 ST 股票均保留已有历史行情。[股票日线脚本](tools/export/stock_daily.py) |
 
-`stock_daily` 依赖 `ts_basic_stock_list`、`ts_quotation_daily`、`ts_basic_stock_st` 和 `ts_quotation_suspend_d` 四张表。每只股票的日线记录按源表中的交易日期升序排列。Tushare 入库日期格式为 `YYYYMMDD`，CSV 中的日期格式为 `YYYY-MM-DD`。
+`stock_daily` 依赖 `ts_basic_stock_list`、`ts_quotation_daily`、`ts_basic_stock_st` 和 `ts_quotation_suspend_d` 四张表。日线及辅助表按股票代码和源表中的交易日期关联，每只股票的记录按交易日期排序。Tushare 入库日期格式为 `YYYYMMDD`，CSV 中的日期格式为 `YYYY-MM-DD`。
 
 每只股票的日线文件写入成功后替换同名文件。本次导出范围以外的文件仍保留在输出目录中。股票和指数日线导出命令的 `--freq` 仅支持 `daily`，可省略。
 
@@ -106,7 +106,7 @@ python3 -m tools.export.stock_daily --save_dir ./data
 | `Ind_class_l1`、`Ind_class_l2` | 一级、二级行业编码。按交易日匹配可选行业表 `ts_idx_industry_cons` 的有效区间 `[in_date, out_date)`。退出日期为空表示持续有效，缺失、存在冲突或无法映射的分类留空 |
 | `List_date` | 股票名录中的上市日期。源字段为空时，导出的 CSV 字段为空，交易日覆盖检查将其视为无效日期 |
 
-每日指标、复权因子、涨跌停价及资金流向按股票代码和交易日期与日线记录关联。缺少对应的辅助表或当日记录时，导出程序保留日线记录，并将相关字段留空。
+每日指标、复权因子、涨跌停价及资金流向均为补充字段。缺少对应的辅助表或当日记录时，导出程序保留日线记录，并将相关字段留空。
 
 ### 导出质量检查参考文件
 
@@ -152,7 +152,7 @@ python3 -m tools.export.index_universe --index_name 000906.SH --save_dir ./data
 
 此命令依赖外部每日指数成分表 `ts_idx_index_cons`。导出范围为指定指数各交易日的全部成分股，包含 ST 股票。输出文件为 `universes/<指数代码>.csv`，记录按交易日期、股票代码升序排列。[指数成分股脚本](tools/export/index_universe.py)
 
-仓库另附历史成分股处理示例，输入文件路径固定在脚本中。该示例从当前成分股名单出发，按时间正序应用历史调整，可能在实际纳入日前将股票列为成分股。[历史成分股处理示例](tools/processing/process_index_constituents.py)
+仓库另附历史成分股处理示例，输入文件路径固定在脚本中。该示例从当前成分股名单出发，按时间正序应用历史调整，可能将股票提前计入其实际纳入日期之前的成分股名单。[历史成分股处理示例](tools/processing/process_index_constituents.py)
 
 ## 分钟行情处理
 
@@ -172,7 +172,7 @@ python3 -m tools.processing.process_stock_intraday_features \
 | 检查项目 | 统计范围 | 报告内容 |
 | --- | --- | --- |
 | 交易日覆盖检查 | `--data_dir` 指定数据集根目录。提供股票名录时，检查范围限定为名录内的股票。可指定日期区间 | 各股票缺少日线记录的交易日期、数量及缺失率 |
-| 字段缺失率统计 | `--input_dir` 指定同类 CSV 文件所在目录。仅统计当前层级的 CSV 文件，包括历次导出保留的文件 | 各字段的缺失行数和缺失率，包括整列缺失的情形 |
+| 字段缺失率统计 | `--input_dir` 指定同类 CSV 文件所在目录。统计该目录下的所有 CSV 文件，包括历次导出保留的文件，仅限当前目录层级 | 各字段的缺失行数和缺失率，包括文件缺少整列的情形 |
 
 两项检查均在终端输出报告。退出码反映检查的执行状态。统计完成时返回 `0`，报告中的缺失率可以大于零。输入无效、文件读取失败或无法完成统计时返回非零退出码。
 
