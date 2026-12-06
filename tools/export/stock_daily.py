@@ -213,32 +213,24 @@ class ExportCodeData:
             tables = {table for table, in cursor}
 
             cursor.execute(
-                "SELECT DISTINCT ts_code FROM ts_quotation_daily ORDER BY ts_code"
+                "SELECT s.ts_code, s.market, DATE_FORMAT(s.list_date, '%Y-%m-%d') "
+                "FROM ts_basic_stock_list s "
+                "WHERE EXISTS (SELECT 1 FROM ts_quotation_daily d WHERE d.ts_code = s.ts_code) "
+                "ORDER BY s.ts_code"
             )
-            codes = [code for code, in cursor]
-            print(f"具有日线行情的证券共 {len(codes)} 只")
-
-            securities = {}
-            cursor.execute(
-                "SELECT ts_code, market, DATE_FORMAT(list_date, '%Y-%m-%d') "
-                "FROM ts_basic_stock_list"
-            )
-            securities = {
-                code: (MARKET_CLASSES.get(market), listed)
-                for code, market, listed in cursor
-            }
+            securities = cursor.fetchall()
+            print(f"股票名录中具有日线行情的证券共 {len(securities)} 只")
             industries = (
                 read_industries(cursor) if "ts_idx_industry_cons" in tables else {}
             )
             query = daily_query(tables)
 
-            for code in codes:
+            for code, market, listed in securities:
                 cursor.execute(query, (code,))
-                market_class, listed = securities.get(code, (None, None))
                 write_stock_csv(
                     directory / f"{code}.csv",
                     cursor,
-                    market_class,
+                    MARKET_CLASSES.get(market),
                     listed,
                     industries.get(code, ()),
                 )

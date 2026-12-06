@@ -72,13 +72,14 @@ class DataQualityChecker:
         else:
             print("未提供停复牌记录，报告中的行情缺口仍需核对全天停牌。", file=sys.stderr)
 
-        self.listings = {}
+        self.listings = None
         stock_list_path = root / (stock_list_file or DEFAULT_STOCK_LIST_FILE)
         if stock_list_file is not None or stock_list_path.exists():
             stocks = pd.read_csv(stock_list_path, dtype=str, keep_default_na=False,
                                  usecols=["ts_code", "list_date", "delist_date"])
             stocks["list_date"] = csv_days(stocks["list_date"], stock_list_path)
             stocks["delist_date"] = csv_days(stocks["delist_date"], stock_list_path, nullable=True)
+            self.listings = {}
             for stock in stocks.itertuples(index=False):
                 if not stock.ts_code or stock.ts_code in self.listings:
                     raise ValueError(f"股票名录代码为空或重复：{stock.ts_code!r}")
@@ -94,7 +95,7 @@ class DataQualityChecker:
         return {d for d in self.suspensions.get(ts_code, ()) if start_date <= d <= end_date}
 
     def _check_dates(self, code, data_dates, listed=None):
-        master_listed, delisted = self.listings.get(code, (None, None))
+        master_listed, delisted = (self.listings or {}).get(code, (None, None))
         start = max(self.start_date, master_listed or listed or self.start_date)
         end = self.end_date
         if delisted:
@@ -135,7 +136,8 @@ class DataQualityChecker:
         files = {path.stem: path for path in self.feature_dir.glob("*.csv")}
         self.valid_files = self.failed_files = self.missing_files = 0
         results = []
-        for code in sorted(files.keys() | self.listings.keys()):
+        codes = self.listings if self.listings is not None else files
+        for code in sorted(codes):
             if code in files:
                 try:
                     result = self.check_single_stock(files[code])
