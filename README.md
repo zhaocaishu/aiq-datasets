@@ -11,7 +11,7 @@ pip3 install -e .
 aiq-tushare list
 ```
 
-准备一个已有的 MySQL 数据库，以及拥有所需接口权限的 Tushare Pro Token。若还要使用仓库中的 CSV 导出脚本，请使用库名 `stock_info`。数据库账号同步数据需要 `SELECT`、`INSERT`、`UPDATE` 权限，建表还需 `CREATE` 权限。
+准备一个已有的 MySQL 数据库，以及拥有所需接口权限的 Tushare Pro Token。数据库账号同步数据需要 `SELECT`、`INSERT`、`UPDATE` 权限，建表还需 `CREATE` 权限。
 
 将下面四行加入服务器账号的 `~/.bash_profile`，把示例值换成实际的数据库地址、用户名、密码和 Tushare Token。
 
@@ -82,23 +82,19 @@ aiq-tushare sync daily adj_factor --codes 000001.SZ --start 20250101 --end 20250
 | [指数股票池](tools/collection/collect_index_stocks.py) | 每日成分表 `ts_idx_index_cons` 和历史名称表 `ts_bak_basic`，按同日名称剔除 ST | `universes/<指数代码>.csv` |
 | [指数日线特征](tools/collection/collect_index_features.py) | 同花顺 iFind 指数表 `ths_idx_index_daily` | `features/index/daily/<指数代码>.csv` |
 
-导出脚本使用默认端口 `3306` 和固定库 `stock_info`，通过命令行参数接收主机、账号和密码。下面的例子复用前面设置的连接信息，将文件写入 `./data`。运行第二条命令前，需先导入行业表。
+四个导出脚本直接读取前面配置的 MySQL 环境变量。临时切换连接时，可用 `--host`、`--user`、`--passwd` 单独覆盖对应设置。下面的命令将文件写入 `./data`，运行第二条前需先导入行业表。
 
 ```bash
-python3 -m tools.collection.collect_stock_calendar \
-  --host "$AIQ_MYSQL_HOST" --user "$AIQ_MYSQL_USER" --passwd "$AIQ_MYSQL_PASSWORD" \
-  --save_dir ./data
+python3 -m tools.collection.collect_stock_calendar --save_dir ./data
 
-python3 -m tools.collection.collect_stock_features \
-  --host "$AIQ_MYSQL_HOST" --user "$AIQ_MYSQL_USER" --passwd "$AIQ_MYSQL_PASSWORD" \
-  --save_dir ./data --freq daily
+python3 -m tools.collection.collect_stock_features --save_dir ./data
 ```
 
-股票与指数特征导出均查询日线，请使用 `--freq daily`。传入 `5min` 只会将相同的日线数据写入另一个目录。
+股票与指数特征导出均查询日线，`--freq` 默认为 `daily`。传入 `5min` 只会将相同的日线数据写入另一个目录。
 
 **历史样本口径。** 股票日线导出仅纳入当前正常上市、名称不含 ST 且能匹配行业的主板、创业板和科创板股票。后来退市或当前戴帽的股票即使有早期行情，也会被整体排除。行业仅按股票代码关联，行业变更前后的记录可能使用同一标签。日线行情与辅助表按股票和日期做内连接，缺少任一辅助记录都会跳过当天。
 
-指数股票池依赖同日历史名称，缺少名称的成分股也会被过滤。单独采集 `stock_st` 可以得到历史 ST 名单，当前股票池导出仍读取 `ts_bak_basic`。指数日线特征的代码列表固定在脚本中，该脚本的账号参数为 `-user`。
+指数股票池依赖同日历史名称，缺少名称的成分股也会被过滤。单独采集 `stock_st` 可以得到历史 ST 名单，当前股票池导出仍读取 `ts_bak_basic`。指数日线特征的代码列表固定在脚本中。
 
 ## 分钟数据与质量检查
 

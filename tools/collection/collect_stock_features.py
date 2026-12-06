@@ -3,7 +3,7 @@ import os
 import argparse
 import csv
 
-import mysql.connector
+from common.database import add_mysql_arguments, connect_mysql
 
 from common.utils import fetch_listed_stocks
 from common.industry import IndustryL1, IndustryL2
@@ -49,13 +49,7 @@ HEADER = [
 
 class ExportCodeData(object):
     def __init__(self, args):
-        self.__init_db(args.host, args.user, args.passwd)
-
-    def __init_db(self, host, user, passwd):
-        """init db, and show tables"""
-        self.connection = mysql.connector.connect(
-            host=host, user=user, passwd=passwd, database="stock_info"
-        )
+        self.connection = connect_mysql(args.host, args.user, args.passwd)
 
         with self.connection.cursor() as cursor:
             cursor.execute("SHOW TABLES")
@@ -219,15 +213,7 @@ if __name__ == "__main__":
         choices=["daily", "5min"],
         help="Data frequency, default is daily",
     )
-    parser.add_argument(
-        "--host", type=str, default="127.0.0.1", help="The address of database"
-    )
-    parser.add_argument(
-        "--user", type=str, default="zcs", help="The user name of database"
-    )
-    parser.add_argument(
-        "--passwd", type=str, default="2025zcsdaydayup", help="The password of database"
-    )
+    add_mysql_arguments(parser)
 
     args = parser.parse_args()
 

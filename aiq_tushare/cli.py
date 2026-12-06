@@ -5,6 +5,8 @@ import os
 import sys
 from datetime import datetime
 
+from common.database import connect_mysql
+
 from .market import TOPICS
 from .storage import install_table, validate_table
 from .sync import sync_topic
@@ -49,22 +51,11 @@ def required_env(name):
 
 
 def connect_database():
-    import mysql.connector
-
-    config = {
-        'host': required_env('AIQ_MYSQL_HOST'),
-        'port': int(os.environ.get('AIQ_MYSQL_PORT', '3306')),
-        'database': os.environ.get('AIQ_MYSQL_DATABASE', 'stock_info'),
-        'user': required_env('AIQ_MYSQL_USER'),
-        'password': required_env('AIQ_MYSQL_PASSWORD'),
-        'charset': 'utf8mb4',
-        'autocommit': False,
-        'connection_timeout': 15,
-    }
-    ca = os.environ.get('AIQ_MYSQL_SSL_CA')
-    if ca:
-        config.update(ssl_ca=ca, ssl_verify_cert=True, ssl_verify_identity=True)
-    return mysql.connector.connect(**config)
+    return connect_mysql(
+        host=required_env('AIQ_MYSQL_HOST'),
+        user=required_env('AIQ_MYSQL_USER'),
+        password=required_env('AIQ_MYSQL_PASSWORD'),
+    )
 
 
 def main(argv=None):

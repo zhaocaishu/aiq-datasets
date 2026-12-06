@@ -3,20 +3,14 @@ import os
 import argparse
 import csv
 
-import mysql.connector
+from common.database import add_mysql_arguments, connect_mysql
 
 HEADER = ["Instrument", "Date"]
 
 
 class ExportCodeData(object):
     def __init__(self, args):
-        self.__init_db(args.host, args.user, args.passwd)
-
-    def __init_db(self, host, user, passwd):
-        """init db, and show tables"""
-        self.connection = mysql.connector.connect(
-            host=host, user=user, passwd=passwd, database="stock_info"
-        )
+        self.connection = connect_mysql(args.host, args.user, args.passwd)
 
         with self.connection.cursor() as cursor:
             cursor.execute("SHOW TABLES")
@@ -74,15 +68,7 @@ if __name__ == "__main__":
         "--save_dir", required=True, type=str, help="Directory of the files"
     )
     parser.add_argument("--index_name", type=str, help="index name")
-    parser.add_argument(
-        "--host", type=str, default="127.0.0.1", help="The address of database"
-    )
-    parser.add_argument(
-        "--user", type=str, default="zcs", help="The user name of database"
-    )
-    parser.add_argument(
-        "--passwd", type=str, default="2025zcsdaydayup", help="The password of database"
-    )
+    add_mysql_arguments(parser)
 
     args = parser.parse_args()
 
