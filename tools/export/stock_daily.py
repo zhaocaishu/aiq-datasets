@@ -60,41 +60,74 @@ def flow_ratio(unit, sizes):
 
 def daily_query(tables):
     columns = [
-        "d.ts_code", "DATE_FORMAT(d.trade_date, '%Y-%m-%d')",
-        "d.open", "d.close", "d.high", "d.low", "d.pre_close", "d.`change`",
-        "d.pct_chg", "d.vol", "d.amount",
+        "d.ts_code",
+        "DATE_FORMAT(d.trade_date, '%Y-%m-%d')",
+        "d.open",
+        "d.close",
+        "d.high",
+        "d.low",
+        "d.pre_close",
+        "d.`change`",
+        "d.pct_chg",
+        "d.vol",
+        "d.amount",
     ]
     joins = []
     sources = [
-        ("ts_quotation_daily_basic", "b", [
-            "b.turnover_rate", "b.turnover_rate_f", "b.volume_ratio",
-            "b.pe", "b.pe_ttm", "b.pb", "b.ps", "b.ps_ttm", "b.dv_ratio",
-            "b.dv_ttm", "b.total_share", "b.float_share", "b.free_share",
-            "b.total_mv", "b.circ_mv",
-        ]),
+        (
+            "ts_quotation_daily_basic",
+            "b",
+            [
+                "b.turnover_rate",
+                "b.turnover_rate_f",
+                "b.volume_ratio",
+                "b.pe",
+                "b.pe_ttm",
+                "b.pb",
+                "b.ps",
+                "b.ps_ttm",
+                "b.dv_ratio",
+                "b.dv_ttm",
+                "b.total_share",
+                "b.float_share",
+                "b.free_share",
+                "b.total_mv",
+                "b.circ_mv",
+            ],
+        ),
         ("ts_quotation_adj_factor", "f", ["f.adj_factor"]),
         ("ts_quotation_stk_limit", "lim", ["lim.up_limit", "lim.down_limit"]),
-        ("ts_quotation_moneyflow", "flow", [
-            "flow.net_mf_vol / NULLIF(d.vol, 0)",
-            flow_ratio("amount", ("lg", "elg")),
-        ]),
+        (
+            "ts_quotation_moneyflow",
+            "flow",
+            [
+                "flow.net_mf_vol / NULLIF(d.vol, 0)",
+                flow_ratio("amount", ("lg", "elg")),
+            ],
+        ),
     ]
     for table, alias, fields in sources:
         if table in tables:
-            joins.append(f"LEFT JOIN {table} {alias} ON {alias}.ts_code = d.ts_code "
-                         f"AND {alias}.trade_date = d.trade_date")
+            joins.append(
+                f"LEFT JOIN {table} {alias} ON {alias}.ts_code = d.ts_code "
+                f"AND {alias}.trade_date = d.trade_date"
+            )
             columns.extend(fields)
         else:
             columns.extend(["NULL"] * len(fields))
-    columns.append("EXISTS (SELECT 1 FROM ts_basic_stock_st st WHERE st.ts_code = d.ts_code "
-                   "AND st.trade_date = d.trade_date) AS Is_st")
+    columns.append(
+        "EXISTS (SELECT 1 FROM ts_basic_stock_st st WHERE st.ts_code = d.ts_code "
+        "AND st.trade_date = d.trade_date) AS Is_st"
+    )
     columns.append(
         "EXISTS (SELECT 1 FROM ts_quotation_suspend_d s "
         "WHERE s.ts_code = d.ts_code AND s.trade_date = d.trade_date "
         "AND s.suspend_type = 'S' AND COALESCE(TRIM(s.suspend_timing), '') = '') AS Is_suspend"
     )
-    return (f"SELECT {', '.join(columns)} FROM ts_quotation_daily d "
-            f"{' '.join(joins)} WHERE d.ts_code = %s ORDER BY d.trade_date")
+    return (
+        f"SELECT {', '.join(columns)} FROM ts_quotation_daily d "
+        f"{' '.join(joins)} WHERE d.ts_code = %s ORDER BY d.trade_date"
+    )
 
 
 def industry_date(value):
@@ -114,7 +147,9 @@ def industry_date(value):
 
 
 def read_industries(cursor):
-    cursor.execute("SELECT ts_code, in_date, out_date, l1_name, l2_name FROM ts_idx_industry_cons")
+    cursor.execute(
+        "SELECT ts_code, in_date, out_date, l1_name, l2_name FROM ts_idx_industry_cons"
+    )
     periods = defaultdict(list)
     for code, start, end, l1, l2 in cursor:
         try:
@@ -124,15 +159,20 @@ def read_industries(cursor):
             continue
         level1 = IndustryL1.__members__.get((l1 or "").strip())
         level2 = IndustryL2.__members__.get((l2 or "").replace("Ⅱ", "").strip())
-        classes = (level1.value if level1 is not None else None,
-                   level2.value if level2 is not None else None)
+        classes = (
+            level1.value if level1 is not None else None,
+            level2.value if level2 is not None else None,
+        )
         periods[code].append((start, end, classes))
     return periods
 
 
 def industry_on(day, periods):
-    matches = {classes for start, end, classes in periods
-               if start <= day and (end is None or day < end)}
+    matches = {
+        classes
+        for start, end, classes in periods
+        if start <= day and (end is None or day < end)
+    }
     return matches.pop() if len(matches) == 1 else (None, None)
 
 
@@ -141,7 +181,9 @@ def write_stock_csv(path, rows, market_class, list_date, periods):
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         with temporary.open("x", encoding="utf-8", newline="") as stream:
-            writer = csv.writer(stream, delimiter=",", quotechar="|", quoting=csv.QUOTE_MINIMAL)
+            writer = csv.writer(
+                stream, delimiter=",", quotechar="|", quoting=csv.QUOTE_MINIMAL
+            )
             writer.writerow(HEADER)
             previous_day = None
             for row in rows:
@@ -170,24 +212,36 @@ class ExportCodeData:
             cursor.execute("SHOW TABLES")
             tables = {table for table, in cursor}
 
-            cursor.execute("SELECT DISTINCT ts_code FROM ts_quotation_daily ORDER BY ts_code")
+            cursor.execute(
+                "SELECT DISTINCT ts_code FROM ts_quotation_daily ORDER BY ts_code"
+            )
             codes = [code for code, in cursor]
-            print(f"有日线行情的证券共 {len(codes)} 只")
+            print(f"具有日线行情的证券共 {len(codes)} 只")
 
             securities = {}
-            if "ts_basic_stock_list" in tables:
-                cursor.execute("SELECT ts_code, market, DATE_FORMAT(list_date, '%Y-%m-%d') "
-                               "FROM ts_basic_stock_list")
-                securities = {code: (MARKET_CLASSES.get(market), listed)
-                              for code, market, listed in cursor}
-            industries = read_industries(cursor) if "ts_idx_industry_cons" in tables else {}
+            cursor.execute(
+                "SELECT ts_code, market, DATE_FORMAT(list_date, '%Y-%m-%d') "
+                "FROM ts_basic_stock_list"
+            )
+            securities = {
+                code: (MARKET_CLASSES.get(market), listed)
+                for code, market, listed in cursor
+            }
+            industries = (
+                read_industries(cursor) if "ts_idx_industry_cons" in tables else {}
+            )
             query = daily_query(tables)
 
             for code in codes:
                 cursor.execute(query, (code,))
                 market_class, listed = securities.get(code, (None, None))
-                write_stock_csv(directory / f"{code}.csv", cursor, market_class, listed,
-                                industries.get(code, ()))
+                write_stock_csv(
+                    directory / f"{code}.csv",
+                    cursor,
+                    market_class,
+                    listed,
+                    industries.get(code, ()),
+                )
 
     def close(self):
         self.connection.close()

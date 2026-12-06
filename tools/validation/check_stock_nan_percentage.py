@@ -57,19 +57,28 @@ def calculate_nan_percentage(directory_path, expected_fields=None):
     return result
 
 
+def schema_fields(name):
+    if name == "daily":
+        from tools.export.stock_daily import HEADER
+
+        return HEADER
+    if name == "minute":
+        from tools.processing.process_stock_intraday_features import MINUTE_COLUMNS
+
+        return ["Instrument", *MINUTE_COLUMNS.values()]
+    if name == "union":  # 兼容旧命令，等同于省略 --schema。
+        return None
+    raise argparse.ArgumentTypeError("表头类型可选 daily 或 minute")
+
+
 def main():
     parser = argparse.ArgumentParser(description="统计 CSV 的字段缺失率")
     parser.add_argument("-i", "--input_dir", required=True, help="包含 CSV 的目录")
-    parser.add_argument("--schema", choices=("union", "daily"), default="union",
-                        help="union 使用输入字段并集，daily 另计入股票日线导出字段")
+    parser.add_argument("--schema", type=schema_fields, dest="expected_fields", metavar="{daily,minute}",
+                        help="额外检查股票日线或标准分钟行情表头。省略时按输入文件出现过的字段统计")
     args = parser.parse_args()
-    expected_fields = None
-    if args.schema == "daily":
-        from tools.export.stock_daily import HEADER
-
-        expected_fields = HEADER
     try:
-        calculate_nan_percentage(args.input_dir, expected_fields)
+        calculate_nan_percentage(args.input_dir, args.expected_fields)
     except (OSError, ValueError) as exc:
         print(f"字段缺失率检查失败: {exc}", file=sys.stderr)
         return 1

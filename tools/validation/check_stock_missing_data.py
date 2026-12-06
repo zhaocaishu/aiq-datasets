@@ -8,6 +8,11 @@ from pathlib import Path
 import pandas as pd
 
 
+CSV_NULLS = {"", "NULL", r"\N"}
+DEFAULT_STOCK_LIST_FILE = "reference/stock_list.csv"
+DEFAULT_SUSPEND_FILE = "reference/suspend_d.csv"
+
+
 @lru_cache(maxsize=32768)
 def iso_day(value):
     """统一 Tushare 的 YYYYMMDD 和导出文件的 YYYY-MM-DD。"""
@@ -22,6 +27,16 @@ def iso_day(value):
     raise ValueError(f"无效日期 {value!r}，应为 YYYYMMDD 或 YYYY-MM-DD")
 
 
+def csv_days(values, path, *, nullable=False):
+    """日期格式错误时报告来源列；仅对可空日期识别数据库导出的空值。"""
+    try:
+        if nullable:
+            return values.map(lambda v: None if v.strip().upper() in CSV_NULLS else iso_day(v))
+        return values.map(iso_day)
+    except ValueError as exc:
+        raise ValueError(f"{path} 的 {values.name} 列：{exc}") from exc
+
+
 class DataQualityChecker:
     def __init__(self, data_dir, exchange="SSE", calendar_file="calendars/trade_days.csv",
                  suspend_file=None, feature_dir="features/daily", start_date=None,
@@ -32,9 +47,10 @@ class DataQualityChecker:
         self.valid_files = 0
         self.missing_files = 0
 
-        calendar = pd.read_csv(root / calendar_file, dtype=str, keep_default_na=False,
+        calendar_path = root / calendar_file
+        calendar = pd.read_csv(calendar_path, dtype=str, keep_default_na=False,
                                usecols=["Exchange", "Date"])
-        days = calendar.loc[calendar["Exchange"] == exchange, "Date"].map(iso_day)
+        days = csv_days(calendar.loc[calendar["Exchange"] == exchange, "Date"], calendar_path)
         if days.empty:
             raise ValueError(f"交易日历中没有 {exchange} 的开市日期")
         self.start_date = iso_day(start_date) if start_date else days.min()
@@ -44,28 +60,30 @@ class DataQualityChecker:
             raise ValueError(f"指定区间 {self.start_date} 至 {self.end_date} 内没有可校验的交易日")
 
         self.suspensions = {}
-        suspend_path = root / (suspend_file or "suspend/suspend.csv")
+        suspend_path = root / (suspend_file or DEFAULT_SUSPEND_FILE)
         if suspend_file is not None or suspend_path.exists():
             events = pd.read_csv(suspend_path, dtype=str, keep_default_na=False,
                                  usecols=["ts_code", "trade_date", "suspend_type", "suspend_timing"])
-            full_day = events.loc[(events["suspend_type"] == "S") &
-                                  (events["suspend_timing"].str.strip() == "")]
-            self.suspensions = {code: set(dates.map(iso_day))
+            events["trade_date"] = csv_days(events["trade_date"], suspend_path)
+            no_timing = events["suspend_timing"].str.strip().str.upper().isin(CSV_NULLS)
+            full_day = events.loc[(events["suspend_type"] == "S") & no_timing]
+            self.suspensions = {code: set(dates)
                                 for code, dates in full_day.groupby("ts_code")["trade_date"]}
         else:
             print("未提供停复牌记录，报告中的行情缺口仍需核对全天停牌。", file=sys.stderr)
 
         self.listings = {}
-        stock_list_path = root / (stock_list_file or "stock_list.csv")
+        stock_list_path = root / (stock_list_file or DEFAULT_STOCK_LIST_FILE)
         if stock_list_file is not None or stock_list_path.exists():
             stocks = pd.read_csv(stock_list_path, dtype=str, keep_default_na=False,
                                  usecols=["ts_code", "list_date", "delist_date"])
+            stocks["list_date"] = csv_days(stocks["list_date"], stock_list_path)
+            stocks["delist_date"] = csv_days(stocks["delist_date"], stock_list_path, nullable=True)
             for stock in stocks.itertuples(index=False):
                 if not stock.ts_code or stock.ts_code in self.listings:
                     raise ValueError(f"股票名录代码为空或重复：{stock.ts_code!r}")
-                listed = iso_day(stock.list_date) if stock.list_date else None
-                delisted = iso_day(stock.delist_date) if stock.delist_date else None
-                if listed and delisted and listed > delisted:
+                listed, delisted = stock.list_date, stock.delist_date
+                if delisted and listed > delisted:
                     raise ValueError(f"{stock.ts_code} 的退市日期早于上市日期")
                 self.listings[stock.ts_code] = (listed, delisted)
 
@@ -104,12 +122,12 @@ class DataQualityChecker:
         if frame.empty:
             raise ValueError("行情文件没有数据行")
         listed = None
-        if "List_date" in frame and not self.listings.get(path.stem, (None, None))[0]:
-            listed_dates = {iso_day(d) for d in frame["List_date"].unique() if d.strip()}
+        if "List_date" in frame:
+            listed_dates = csv_days(frame["List_date"].drop_duplicates(), path).unique()
             if len(listed_dates) > 1:
                 raise ValueError("行情文件中有多个上市日期")
-            listed = next(iter(listed_dates), None)
-        return self._check_dates(path.stem, set(frame["Date"].map(iso_day)), listed)
+            listed = listed_dates[0]
+        return self._check_dates(path.stem, set(csv_days(frame["Date"], path)), listed)
 
     def check_all_stocks(self):
         if not self.feature_dir.is_dir():
@@ -151,8 +169,8 @@ def main():
     parser.add_argument("--data_dir", required=True, help="数据根目录")
     parser.add_argument("--calendar_file", default="calendars/trade_days.csv", help="开市日历 CSV")
     parser.add_argument("--feature_dir", default="features/daily", help="股票日线目录")
-    parser.add_argument("--suspend_file", help="停复牌 CSV，默认查找 suspend/suspend.csv")
-    parser.add_argument("--stock_list_file", help="股票名录 CSV，默认查找 stock_list.csv")
+    parser.add_argument("--suspend_file", help=f"停复牌 CSV，默认查找 {DEFAULT_SUSPEND_FILE}")
+    parser.add_argument("--stock_list_file", help=f"股票名录 CSV，默认查找 {DEFAULT_STOCK_LIST_FILE}")
     parser.add_argument("--start_date", help="起始日期（含，YYYY-MM-DD）")
     parser.add_argument("--end_date", help="结束日期（含，YYYY-MM-DD）")
     parser.add_argument("--topk", type=int, default=10, help="输出缺失率最高的股票数量")
