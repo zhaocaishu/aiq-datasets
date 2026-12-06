@@ -1,100 +1,80 @@
-import os
-import glob
-import pandas as pd
+"""汇总 CSV 字段缺失率，整列缺失的文件按该文件的行数计入。"""
+
 import argparse
+import sys
+from collections import Counter
+from pathlib import Path
+
+import pandas as pd
 
 
-def calculate_nan_percentage(directory_path):
-    """
-    遍历指定目录下的所有 csv 文件，统计所有字段的 NaN 数量和占比。
-    """
-    # 检查目录是否存在
-    if not os.path.exists(directory_path) or not os.path.isdir(directory_path):
-        print(f"错误: 目录 '{directory_path}' 不存在或不是一个有效的文件夹。")
-        return
+def calculate_nan_percentage(directory_path, expected_fields=None):
+    """统计提供的预期字段以及输入 CSV 中出现的全部字段。"""
+    directory = Path(directory_path)
+    if not directory.is_dir():
+        raise ValueError(f"输入目录不存在或不是目录: {directory}")
+    files = sorted(directory.glob("*.csv"))
+    if not files:
+        raise ValueError(f"输入目录中无 CSV 文件: {directory}")
 
-    # 匹配目录下所有的 csv 文件
-    file_pattern = os.path.join(directory_path, "*.csv")
-    file_list = glob.glob(file_pattern)
-
-    if not file_list:
-        print(f"在目录 '{directory_path}' 下没有找到CSV文件。")
-        return
-
+    # 累加非空数，所有文件读完后，用总行数减去非空数即可涵盖缺列。
+    non_null_counts = Counter()
+    if expected_fields is not None:
+        non_null_counts.update(dict.fromkeys(expected_fields, 0))
+    file_columns = {}
     total_rows = 0
-    # 用于累加每个字段的 NaN 数量
-    total_nans = pd.Series(dtype=float)
-
-    print(f"开始处理，共发现 {len(file_list)} 个文件，请稍候...")
-
-    for file_path in file_list:
+    for path in files:
         try:
-            # 逐个读取 csv 文件
-            df = pd.read_csv(file_path)
+            frame = pd.read_csv(path)
+            if frame.empty:
+                raise ValueError("文件没有数据行")
+        except (OSError, ValueError) as exc:
+            print(f"读取失败 {path}: {exc}", file=sys.stderr)
+            continue
 
-            # 累加总行数
-            total_rows += len(df)
+        non_null_counts.update(frame.count().to_dict())
+        file_columns[path] = set(frame.columns)
+        total_rows += len(frame)
 
-            # 统计当前文件各个字段的 NaN 数量
-            nans_in_file = df.isna().sum()
+    failed = len(files) - len(file_columns)
+    print(f"成功读取 {len(file_columns)} 个文件，失败 {failed} 个，有效数据 {total_rows} 行")
+    if not total_rows:
+        raise ValueError("没有有效数据行，无法计算缺失率")
 
-            # 累加到总计数值中
-            if total_nans.empty:
-                total_nans = nans_in_file
-            else:
-                total_nans = total_nans.add(nans_in_file, fill_value=0)
+    for path, columns in file_columns.items():
+        missing_fields = [field for field in non_null_counts if field not in columns]
+        if missing_fields:
+            print(f"{path.name} 缺少字段: {', '.join(missing_fields)}")
 
-        except Exception as e:
-            print(f"读取文件 {os.path.basename(file_path)} 时出错: {e}")
+    missing = total_rows - pd.Series(non_null_counts, dtype="int64")
+    result = pd.DataFrame({
+        "NaN_Count": missing,
+        "NaN_Percentage(%)": (missing / total_rows * 100).round(4),
+    }).sort_values("NaN_Percentage(%)", ascending=False)
+    print(result.to_string())
+    if failed:
+        raise ValueError(f"{failed} 个文件读取失败，以上统计仅包含成功读取的文件")
+    return result
 
-    # 计算占比并输出结果
-    if total_rows > 0:
-        # 计算百分比
-        nan_percentage = (total_nans / total_rows) * 100
 
-        # 整理成 DataFrame 方便查看
-        result_df = pd.DataFrame(
-            {
-                "NaN_Count": total_nans.astype(int),
-                "NaN_Percentage(%)": nan_percentage.round(4),  # 保留4位小数
-            }
-        )
+def main():
+    parser = argparse.ArgumentParser(description="统计 CSV 的字段缺失率")
+    parser.add_argument("-i", "--input_dir", required=True, help="包含 CSV 的目录")
+    parser.add_argument("--schema", choices=("union", "daily"), default="union",
+                        help="union 使用输入字段并集，daily 另计入股票日线导出字段")
+    args = parser.parse_args()
+    expected_fields = None
+    if args.schema == "daily":
+        from tools.export.stock_daily import HEADER
 
-        # 按缺失值占比从高到低排序
-        result_df = result_df.sort_values(by="NaN_Percentage(%)", ascending=False)
-
-        print("-" * 50)
-        print(f"处理完成！汇总总数据行数: {total_rows}")
-        print("-" * 50)
-        print(result_df.to_string())
-
-        return result_df
-    else:
-        print("所有文件均无有效数据行，无法计算。")
-        return None
+        expected_fields = HEADER
+    try:
+        calculate_nan_percentage(args.input_dir, expected_fields)
+    except (OSError, ValueError) as exc:
+        print(f"字段缺失率检查失败: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    # 1. 初始化解析器，添加用户指定的描述
-    parser = argparse.ArgumentParser(
-        description="A股个股数据质量校验（交易日 + 停复牌）"
-    )
-
-    # 2. 增加输入目录参数 (必填项)
-    parser.add_argument(
-        "-i",
-        "--input_dir",
-        type=str,
-        required=True,
-        help="指定包含待校验A股CSV数据的输入目录路径",
-    )
-
-    # 3. 解析命令行输入的参数
-    args = parser.parse_args()
-
-    # 4. 提取参数并执行核心逻辑
-    input_directory = args.input_dir
-    print(f"当前输入目录: {input_directory}")
-
-    # 调用统计函数
-    calculate_nan_percentage(input_directory)
+    sys.exit(main())

@@ -1,9 +1,8 @@
 """Fetch all pages of one request and commit them as one MySQL transaction."""
 import logging
+from datetime import datetime, timedelta, timezone
 
-from .market import shanghai_now
-from .st_coverage import publish_stock_st, validate_coverage
-from .storage import upsert, validate_table
+from .storage import quote, upsert, validate_table
 
 
 def fetch_pages(client, name, topic, params):
@@ -66,12 +65,6 @@ def fetch_pages(client, name, topic, params):
 
 def fetch_partition(client, connection, name, topic, params):
     pages = fetch_pages(client, name, topic, params)
-    if name == "stock_st":
-        rows = [row for page in pages for row in page]
-        if not rows and "ts_code" not in params and params["trade_date"] == shanghai_now().strftime("%Y%m%d"):
-            raise ValueError("当天的全市场 ST 名单返回空，尚无法确认已发布，请稍后重试")
-        publish_stock_st(connection, topic, params, rows)
-        return len(rows)
 
     count = 0
     with connection.cursor() as cursor:
@@ -83,8 +76,6 @@ def fetch_partition(client, connection, name, topic, params):
 
 def sync_topic(client, connection, name, topic, start, end, codes):
     validate_table(connection, topic.table, topic.fields.split(","), topic.keys.split(","))
-    if name == "stock_st":
-        validate_coverage(connection)
     count = 0
     for params in topic.requests(start, end, codes):
         try:

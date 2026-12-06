@@ -41,6 +41,8 @@ HEADER = [
     "Down_limit",
     "Mfd_inflow_vol_ratio",
     "Mfd_large_amount_ratio",
+    "Is_st",
+    "Is_suspend",
     "Mkt_class",
     "Ind_class_l1",
     "Ind_class_l2",
@@ -73,7 +75,7 @@ def daily_query(tables):
         ("ts_quotation_adj_factor", "f", ["f.adj_factor"]),
         ("ts_quotation_stk_limit", "lim", ["lim.up_limit", "lim.down_limit"]),
         ("ts_quotation_moneyflow", "flow", [
-            flow_ratio("vol", ("sm", "md", "lg", "elg")),
+            "flow.net_mf_vol / NULLIF(d.vol, 0)",
             flow_ratio("amount", ("lg", "elg")),
         ]),
     ]
@@ -84,6 +86,13 @@ def daily_query(tables):
             columns.extend(fields)
         else:
             columns.extend(["NULL"] * len(fields))
+    columns.append("EXISTS (SELECT 1 FROM ts_basic_stock_st st WHERE st.ts_code = d.ts_code "
+                   "AND st.trade_date = d.trade_date) AS Is_st")
+    columns.append(
+        "EXISTS (SELECT 1 FROM ts_quotation_suspend_d s "
+        "WHERE s.ts_code = d.ts_code AND s.trade_date = d.trade_date "
+        "AND s.suspend_type = 'S' AND COALESCE(TRIM(s.suspend_timing), '') = '') AS Is_suspend"
+    )
     return (f"SELECT {', '.join(columns)} FROM ts_quotation_daily d "
             f"{' '.join(joins)} WHERE d.ts_code = %s ORDER BY d.trade_date")
 

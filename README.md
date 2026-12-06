@@ -1,27 +1,19 @@
 # AIQ-Datasets
 
-A 股量化选股的数据准备工具。`aiq-tushare` 将股票基础信息、行情和交易状态同步到 MySQL。下表列出配套工具，请在项目根目录用 `python3 -m` 运行。表结构与脚本依赖见[基本数据](docs/基本数据.md)，整体资产规划见[数据设计](docs/数据设计.md)。
+A 股量化选股数据工具集。用 `aiq-tushare` 将基础数据同步到 MySQL，用 `tools` 下的脚本采集 iFind 指数行情、导出研究数据集、处理分钟行情或检查 CSV。以下命令均在项目根目录运行。
 
-| 工具目录 | 用途 |
-| --- | --- |
-| [ingest](tools/ingest/) | 从 iFind 抓取指数日线并保存到本地 CSV |
-| [sync](tools/sync/) | 在 MySQL 表与本地 CSV、Excel 文件之间传输数据 |
-| [export](tools/export/) | 从 MySQL 生成交易日历、股票与指数日线、指数股票池等数据集 |
-| [processing](tools/processing/) | 加工本地分钟行情和历史指数成分文件 |
-| [validation](tools/validation/) | 检查 CSV 的字段缺失率和缺失交易日 |
+[基础数据表说明](docs/基本数据.md) · [量化选股数据资产设计](docs/数据设计.md)
 
-## 安装与连接
+## 安装与连接配置
 
-在项目根目录执行以下命令即可安装项目及全部 Python 依赖。`aiq-tushare list` 可在配置凭据前运行，查看各任务的接口名、目标表和日期要求。
+安装项目及 Python 依赖后，可以先查看 Tushare 任务和对应的表名。
 
 ```bash
 pip3 install -e .
 aiq-tushare list
 ```
 
-准备一个已有的 MySQL 数据库，以及拥有所需接口权限的 Tushare Pro Token。数据库账号同步数据需要 `SELECT`、`INSERT`、`UPDATE` 权限，建表还需 `CREATE` 权限。
-
-将下面四行加入服务器账号的 `~/.bash_profile`，把示例值换成实际的数据库地址、用户名、密码和 Tushare Token。
+`aiq-tushare` 和 `tools.export` 下的导出脚本读取以下 MySQL 环境变量。`TUSHARE_TOKEN` 用于调用 Tushare 接口。使用 Bash 时，可将配置加入 `~/.bash_profile`，然后运行 `source ~/.bash_profile`。
 
 ```bash
 export AIQ_MYSQL_HOST='127.0.0.1'
@@ -30,134 +22,138 @@ export AIQ_MYSQL_PASSWORD='YOUR_PASSWORD'
 export TUSHARE_TOKEN='YOUR_TUSHARE_TOKEN'
 ```
 
-保存后执行一次 `source ~/.bash_profile`，以后每次登录 Bash 时会自动加载。
+默认连接端口为 `3306`，数据库为 `stock_info`。可通过 `AIQ_MYSQL_PORT`、`AIQ_MYSQL_DATABASE` 覆盖默认值，通过 `AIQ_MYSQL_SSL_CA` 指定用于校验服务器证书和主机名的 CA 文件。数据库需事先建好，采集账号需要 `SELECT`、`INSERT`、`UPDATE` 权限，初始化表时还需 `CREATE` 权限。
 
-默认端口为 `3306`，库名为 `stock_info`。需要自定义时可添加 `export AIQ_MYSQL_PORT=3307` 或 `export AIQ_MYSQL_DATABASE='YOUR_DATABASE'`。需要校验服务器证书和主机名时，可添加 `export AIQ_MYSQL_SSL_CA='/path/to/ca.pem'`。
+## Tushare 基础数据采集
 
-## 采集 Tushare 数据
-
-| 数据 | 任务名 | 采集范围 |
+| 任务名 | MySQL 目标表 | 数据内容 |
 | --- | --- | --- |
-| 股票列表 | `stock_basic` | 采集时的沪深北股票名录，包含上市、退市和暂停上市状态 |
-| 交易日历 | `trade_cal` | 指定日期区间内沪深交易所的开市和休市日期 |
-| 行情与资金流 | `daily`、`daily_basic`、`adj_factor`、`stk_limit`、`moneyflow` | 按交易日期采集未复权日线、每日指标、复权因子、涨跌停价和资金流向 |
-| 交易状态 | `stock_st`、`suspend_d` | 按交易日期采集 ST 名单及停复牌记录 |
+| `stock_basic` | `ts_basic_stock_list` | 沪深北股票名录，包含上市、退市和暂停上市状态 |
+| `trade_cal` | `ts_basic_trade_cal` | 沪深交易所日历，包含开市和休市日期 |
+| `daily` | `ts_quotation_daily` | 未复权股票日线 |
+| `daily_basic` | `ts_quotation_daily_basic` | 每日估值、换手率、股本和市值等指标 |
+| `adj_factor` | `ts_quotation_adj_factor` | 日线复权因子 |
+| `stk_limit` | `ts_quotation_stk_limit` | 每日涨跌停价格 |
+| `moneyflow` | `ts_quotation_moneyflow` | 个股每日资金流向 |
+| `stock_st` | `ts_basic_stock_st` | 每日 ST 股票名单 |
+| `suspend_d` | `ts_quotation_suspend_d` | 每日停复牌事件及日内停牌时段 |
 
-**首次建表与历史采集。** `init all` 在已有数据库中创建这 9 张表，并检查同名表的结构。`sync all` 采集全部任务。`--start` 和 `--end` 使用 `YYYYMMDD`，包含首尾两天。日期区间适用于日历、行情和交易状态，`stock_basic` 始终读取采集时的名录。
+`init` 建表并校验字段和唯一键，`sync` 采集并写入数据。两条命令都接受一个或多个任务名，多个任务用空格分隔，`all` 表示全部九项。
 
 ```bash
+# 初始化全部表并采集一个月
 aiq-tushare init all
 aiq-tushare sync all --start 20250101 --end 20250131
-```
 
-### 只同步指定的一张或多张表
-
-在 `sync` 后填写任务名，多个任务名用空格分隔，按输入顺序同步。运行 `aiq-tushare list` 可查看任务与 MySQL 表名的对应关系，例如 `ts_quotation_suspend_d` 对应 `suspend_d`。首次建表也可以指定范围，如 `aiq-tushare init suspend_d` 或 `aiq-tushare init daily daily_basic adj_factor`。
-
-```bash
-# 单表：只同步指定日期的停复牌记录
+# 初始化指定表，只同步一天的停复牌记录
+aiq-tushare init suspend_d
 aiq-tushare sync suspend_d --start 20250205
 
-# 多表：同步同一区间的日线、每日指标和复权因子
-aiq-tushare sync daily daily_basic adj_factor --start 20250101 --end 20250131
+# 同步指定股票在区间内的日线和复权因子
+aiq-tushare sync daily adj_factor --start 20250205 --end 20250207 --codes 000001.SZ 600000.SH
 
-# 股票名录单独同步时无需日期
+# 更新股票名录
 aiq-tushare sync stock_basic
 ```
 
-### 日常更新与定向补数
+- 除 `stock_basic` 外，各任务都要求 `--start YYYYMMDD`。`--end` 默认为起始日，区间包含首尾两天。`stock_basic` 读取采集时的名录。
+- `--codes` 接受空格分隔的股票代码。`trade_cal` 按交易所采集，包含它的命令（如 `sync all`）不能带 `--codes`。
+- 每组查询参数的所有分页成功后才提交。重跑时重新请求接口，按唯一键插入或更新。对于 `stock_st`、`suspend_d`，本次响应中未出现的旧记录会保留。
+- 默认每分钟最多请求 60 次，可用 `--requests-per-minute` 调整。
 
-省略 `--end` 即更新一天。`--codes` 用于进一步限定股票代码。交易日历按交易所查询，使用 `--codes` 时应单独列出股票任务。
+## iFind 指数日线采集
 
-```bash
-# 更新一天的全部基础数据
-aiq-tushare sync all --start 20250205
-
-# 只补采一只股票在指定区间的日线和复权因子
-aiq-tushare sync daily adj_factor --codes 000001.SZ --start 20250101 --end 20250131
-```
-
-每组查询参数的所有分页成功后才提交。中途失败可重跑原命令，已入库的同键记录会更新。默认每分钟最多请求 60 次，可通过 `--requests-per-minute` 调整。
-
-## 从 MySQL 导出 CSV
-
-下表中的路径均相对于 `--save_dir`。同步 `trade_cal` 后即可导出交易日历，同步 `daily` 后即可导出已有股票行情。两类指数产物还需准备采集范围以外的表。
-
-| 产物与脚本 | 所需数据 | 输出文件 |
-| --- | --- | --- |
-| [交易日历](tools/export/trading_calendar.py) | `trade_cal` 中的开市日期 | `calendars/trade_days.csv` |
-| [股票日线特征](tools/export/stock_daily.py) | `daily` 提供基础行情。可选的股票列表、每日指标、复权因子、限价、资金流及行业表 `ts_idx_industry_cons` 提供附加字段 | `features/daily/<股票代码>.csv` |
-| [指数成分股](tools/export/index_universe.py) | 每日成分表 `ts_idx_index_cons`，保留当日全部成分，包括 `ST` 和 `*ST` 股票 | `universes/<指数代码>.csv` |
-| [指数日线特征](tools/export/index_daily.py) | 同花顺 iFind 指数表 `ths_idx_index_daily` | `features/index/daily/<指数代码>.csv` |
-
-四个导出脚本直接读取前面配置的 MySQL 环境变量。临时切换连接时，可用 `--host`、`--user`、`--passwd` 单独覆盖对应设置。下面的命令将文件写入 `./data`。
+按月请求指定指数的行情和成分统计指标，保存为本地 CSV。`--start` 和 `--end` 使用 `YYYY-MM`，`--codes` 使用英文逗号分隔多个指数。[采集脚本](tools/ingest/fetch_ifind_index.py)
 
 ```bash
-python3 -m tools.export.trading_calendar --save_dir ./data
-
-python3 -m tools.export.stock_daily --save_dir ./data
-
-python3 -m tools.export.index_universe --index_name 000906.SH --save_dir ./data
+export IFIND_TOKEN='YOUR_IFIND_TOKEN'
+python3 -m tools.ingest.fetch_ifind_index --start 2025-01 --end 2025-03 \
+  --codes 000300.SH,000905.SH --token "$IFIND_TOKEN" --output ./ifind_index_daily.csv
 ```
 
-股票与指数导出脚本只支持日线，`--freq daily` 可以省略。处理原始 5 分钟 CSV 请使用下方的[分钟处理脚本](tools/processing/process_stock_intraday_features.py)。
+脚本会跳过输出文件中已经出现的月份，即使该月只含部分日期或指数。补采这些月份时可指定新的输出文件。采集结束后，脚本按日期和指数代码去重、排序。
 
-**历史行情覆盖。** `ts_quotation_daily` 中每个股票代码和交易日对应一行 CSV，按日期升序写出。后来退市、戴帽以及股票名录缺失的证券都保留已有行情。每日指标、复权因子、限价和资金流按代码和日期补充，缺表或缺行时相应字段留空。历史选股资格应在下游按决策日的成分和状态判断。
+## MySQL 表与文件传输
 
-行业按 `[in_date, out_date)` 匹配，空退出日表示持续有效。当天没有有效记录、分类冲突或名称无法映射时，相应行业字段留空。`Mkt_class` 仍取自股票名录快照，只在已有板块编码能匹配时填写。
+这两个工具各自通过脚本中的 `DB_URI` 连接 MySQL。运行前请核对源库或目标库。
 
-导出其他指数时，将 `--index_name` 换成对应指数代码即可。成分文件按交易日、股票代码排序，仅需准备该指数的每日成分记录。指数日线特征的代码列表固定在其导出脚本中。
-
-## 分钟数据与质量检查
-
-分钟处理读取按股票代码命名的分钟 CSV（如 `000001.SZ.csv`），文件需含 `trade_time, open, close, high, low, vol, amount`。
-
-```bash
-python3 -m tools.processing.process_stock_intraday_features \
-  --src_minute_dir ./raw/5min \
-  --dst_dir ./data/features/5min
-
-python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/daily
-```
-
-分钟处理从文件名提取股票代码，保留输入中的每条分钟记录和原始价格，按 `Instrument, Trade_time, Open, Close, High, Low, Volume, AMount` 的列顺序将同名 CSV 写入独立的输出目录。[分钟处理脚本](tools/processing/process_stock_intraday_features.py)
-
-[字段缺失率统计](tools/validation/check_stock_nan_percentage.py)汇总指定目录下 CSV 的各字段空值数和占比，结果输出到终端。[缺失交易日检查](tools/validation/check_stock_missing_data.py)默认读取 `calendars/day.csv` 和 `features/*.csv`，与上表的导出路径有差异。使用结果时还需核对停牌日期格式及样本首尾缺口。
-
-## 表与文件同步
-
-运行前，在对应脚本中配置 MySQL 连接 `DB_URI`。
-
-| 方向 | 用法 |
+| 方向 | 输入与写入方式 |
 | --- | --- |
-| [表 → 文件](tools/sync/table_to_file.py) | 用 `--table_name` 指定源表，`--export_file` 指定输出的 CSV 或 XLSX 文件 |
-| [文件 → 表](tools/sync/file_to_table.py) | 用 `--src_file` 指定含 iFind 原始字段的 CSV 或 Excel 文件。脚本映射列名后，将数据追加到 `ths_idx_index_daily` |
+| [表导出到文件](tools/sync/table_to_file.py) | 读取 `--table_name` 指定的整张表，写入 `--export_file` 指定的 CSV 或 XLSX |
+| [iFind 文件导入表](tools/sync/file_to_table.py) | 读取含 iFind 原始字段的 CSV 或 Excel，映射列名后追加到 `ths_idx_index_daily`。重复导入同一指数同一天的记录时，有业务唯一键会报冲突，无唯一键则会写入重复行 |
 
 ```bash
 python3 -m tools.sync.table_to_file --table_name ts_basic_stock_list --export_file ./stock_list.csv
 python3 -m tools.sync.file_to_table --src_file ./ifind_index_daily.csv
 ```
 
-## 其他数据工具
+## 从 MySQL 导出研究数据集
 
-| 工具 | 用途与前提 |
+`--save_dir` 指定输出根目录。脚本使用前面配置的 MySQL 环境变量，也可用 `--host`、`--user`、`--passwd` 临时覆盖连接参数。股票和指数日线脚本的 `--freq` 仅支持 `daily`，可省略。
+
+| 数据集 | 必需数据 | 相对于输出根目录的文件 |
+| --- | --- | --- |
+| [交易日历](tools/export/trading_calendar.py) | `ts_basic_trade_cal` 中的开市日期 | `calendars/trade_days.csv` |
+| [股票日线](tools/export/stock_daily.py) | `ts_quotation_daily`、`ts_basic_stock_st`、`ts_quotation_suspend_d` | `features/daily/<股票代码>.csv` |
+| [指数成分股](tools/export/index_universe.py) | 外部每日成分表 `ts_idx_index_cons` | `universes/<指数代码>.csv` |
+| [指数日线](tools/export/index_daily.py) | iFind 指数表 `ths_idx_index_daily` | `features/index/daily/<指数代码>.csv` |
+
+```bash
+python3 -m tools.export.trading_calendar --save_dir ./data
+python3 -m tools.export.stock_daily --save_dir ./data
+python3 -m tools.export.index_universe --index_name 000906.SH --save_dir ./data
+python3 -m tools.export.index_daily --save_dir ./data
+```
+
+### 股票日线字段
+
+每只股票按交易日升序输出已有行情。后来退市、戴帽或缺少股票名录的证券也保留历史记录。
+
+| 字段 | 取值规则 |
 | --- | --- |
-| [抓取 iFind 指数数据](tools/ingest/fetch_ifind_index.py) | 使用 iFind 访问 Token 将指数日线写入 CSV，供上面的文件导入命令使用 |
-| [历史指数成分加工草稿](tools/processing/process_index_constituents.py) | 根据成分详情、历史进出记录和日历生成每日成分，使用前需调整本机路径并校正历史还原逻辑 |
+| `Is_st` | 假定导出区间的 ST 名单完整。股票代码和交易日同时命中名单记为 `1`，其余记为 `0` |
+| `Is_suspend` | 同一股票当天存在 `suspend_type='S'` 且 `suspend_timing` 为空的记录时记为 `1`，其余记为 `0`。全天停牌且没有日线的日期不会生成行情行。[Tushare 停复牌字段](https://tushare.pro/document/2?doc_id=214) |
+| `Mfd_inflow_vol_ratio` | 当日净流入量 `moneyflow.net_mf_vol` 除以成交量 `daily.vol`。成交量为零或缺少资金流数据时留空 |
+| `Ind_class_l1`、`Ind_class_l2` | 按 `ts_idx_industry_cons` 的有效区间 `[in_date, out_date)` 匹配。空退出日表示持续有效，缺失、冲突或无法映射的分类留空 |
+| `Mkt_class` | 取自股票名录快照的板块编码，无法映射时留空 |
 
-<details>
-<summary>已有脚本和定时任务如何迁移</summary>
+每日指标、复权因子、涨跌停价和资金流按股票代码和交易日补充。缺少相应表或记录时，对应字段留空。
 
-将 `python3 -m` 后的模块名按下表替换。股票与指数日线导出的 `--freq` 只接受 `daily`，可省略。
+### 指数范围
 
-| 旧模块 | 新模块 |
-| --- | --- |
-| `tools.collection.collect_stock_calendar` | `tools.export.trading_calendar` |
-| `tools.collection.collect_stock_features` | `tools.export.stock_daily` |
-| `tools.collection.collect_index_features` | `tools.export.index_daily` |
-| `tools.collection.collect_index_stocks` | `tools.export.index_universe` |
-| `tools.operations.export_db_to_file` 或 `tools.export.table` | `tools.sync.table_to_file` |
-| `tools.crawler.fetch_index_features_from_ths` | `tools.ingest.fetch_ifind_index` |
-| `tools.operations.import_file_to_db` 或 `tools.ingest.load_ifind_index` | `tools.sync.file_to_table` |
+`index_universe` 导出指定指数每天的全部成分，包含 ST 股票，按交易日和股票代码排序。`index_daily` 固定导出 `000300.SH`、`000903.SH`、`000905.SH`、`000906.SH`、`000852.SH`。
 
-</details>
+仓库另附历史指数成分加工草稿，使用写在脚本中的本地文件路径。它从当前成分出发正向应用历史调整，生成的结果可能含当时尚未纳入的股票。[历史成分加工草稿](tools/processing/process_index_constituents.py)
+
+## 分钟行情处理
+
+输入目录中每只股票一个 CSV，例如 `000001.SZ.csv`。文件需包含 `trade_time, open, close, high, low, vol, amount`。脚本从文件名提取股票代码，保留输入频率和原始价格，无需连接 MySQL 或读取复权因子。[分钟行情脚本](tools/processing/process_stock_intraday_features.py)
+
+```bash
+python3 -m tools.processing.process_stock_intraday_features \
+  --src_minute_dir ./raw/5min --dst_dir ./data/features/5min
+```
+
+输出目录中保留原文件名，列顺序为 `Instrument, Trade_time, Open, Close, High, Low, Volume, AMount`。
+
+## 数据质量检查
+
+用一条命令检查股票日线，报告同时列出缺失交易日和字段缺失率。`--data_dir` 指向导出数据集的根目录，起止日期均包含在校验区间内。省略日期时使用交易日历的首尾日期。如果日历含未来开市日，可用 `--end_date` 指定本批日线的截止日。[日线质量检查脚本](tools/validation/check_stock_missing_data.py)
+
+```bash
+python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
+  --start_date 2025-02-05 --end_date 2025-02-28
+```
+
+| 默认输入路径（相对于 `--data_dir`） | 用途 | 自定义路径 |
+| --- | --- | --- |
+| `calendars/trade_days.csv` | 交易日历，使用 `Exchange` 和 `Date` 读取 SSE 开市日 | `--calendar_file` |
+| `features/daily/<股票代码>.csv` | 股票日线，按 `Date` 选取实际行情行 | `--feature_dir` |
+| `stock_list.csv`（可选） | 股票名录，使用 `ts_code, list_date, delist_date` 确定上市区间并识别整只股票缺文件 | `--stock_list_file` |
+| `suspend/suspend.csv`（可选） | 停复牌事件，使用 `ts_code, trade_date, suspend_type, suspend_timing` 识别全天停牌 | `--suspend_file` |
+
+**交易日缺失率**按缺少的行情日数除以应有行情日数计算。应有日期取校验区间和上市区间内的开市日，再扣除全天停牌日。上市日计入，退市生效日起排除。只有类型为 `S` 且停牌时段为空的事件视为全天停牌。缺少名录时，只检查已有文件，上市日取可用的 `List_date`，未知边界按校验区间处理。缺少停牌文件时，报告中的行情缺口仍需核实是否为全天停牌。
+
+**字段缺失率**按每个字段在校验区间内的空值数除以实际行情行数计算。脚本自动检查日线导出表头及输入文件中的扩展列，并列出缺列的文件。文件少一列时，该文件在区间内的每一行都计为该列缺失。整天或整只股票缺失只影响交易日统计。
+
+命令会报告文件读取情况。成功完成统计时返回 `0`，发现的缺日和缺列均列入报告。输入无效或部分文件读取失败时返回非零状态。区间内没有实际行情行时，脚本报告可判定的交易日缺口，字段缺失率显示为 `N/A`，并返回非零状态。

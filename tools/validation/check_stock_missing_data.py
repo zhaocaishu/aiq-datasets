@@ -1,207 +1,186 @@
-"""
-Data Quality Checker for A-Share Stock Data
-
-功能：
-1. 校验个股数据是否与交易日历对齐
-2. 结合停复牌信息，停牌日不计为缺失
-3. 输出单股票明细 + 全市场汇总指标
-
-适用市场：中国 A 股
-"""
-
-import os
-import glob
+"""按独立的交易日历、上市区间和全天停牌记录检查股票日线缺口。"""
 import argparse
-from typing import Dict, Set, List
+import sys
+from datetime import datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 
 
+@lru_cache(maxsize=32768)
+def iso_day(value):
+    """统一 Tushare 的 YYYYMMDD 和导出文件的 YYYY-MM-DD。"""
+    text = value.strip()
+    fmt = "%Y%m%d" if len(text) == 8 else "%Y-%m-%d"
+    try:
+        day = datetime.strptime(text, fmt)
+        if day.strftime(fmt) == text:
+            return day.date().isoformat()
+    except ValueError:
+        pass
+    raise ValueError(f"无效日期 {value!r}，应为 YYYYMMDD 或 YYYY-MM-DD")
+
+
 class DataQualityChecker:
-    """
-    A 股个股数据质量校验器
-    """
+    def __init__(self, data_dir, exchange="SSE", calendar_file="calendars/trade_days.csv",
+                 suspend_file=None, feature_dir="features/daily", start_date=None,
+                 end_date=None, stock_list_file=None):
+        root = Path(data_dir)
+        self.feature_dir = root / feature_dir
+        self.failed_files = 0
+        self.valid_files = 0
+        self.missing_files = 0
 
-    def __init__(
-        self,
-        data_dir: str,
-        exchange: str = "SSE",
-        calendar_file: str = "calendars/day.csv",
-        suspend_file: str = "suspend/suspend.csv",
-        feature_dir: str = "features",
-        start_date: str = None,
-        end_date: str = None,
-    ):
-        self.data_dir = data_dir
-        self.exchange = exchange
+        calendar = pd.read_csv(root / calendar_file, dtype=str, keep_default_na=False,
+                               usecols=["Exchange", "Date"])
+        days = calendar.loc[calendar["Exchange"] == exchange, "Date"].map(iso_day)
+        if days.empty:
+            raise ValueError(f"交易日历中没有 {exchange} 的开市日期")
+        self.start_date = iso_day(start_date) if start_date else days.min()
+        self.end_date = iso_day(end_date) if end_date else days.max()
+        self.calendar = set(days[days.between(self.start_date, self.end_date)])
+        if not self.calendar:
+            raise ValueError(f"指定区间 {self.start_date} 至 {self.end_date} 内没有可校验的交易日")
 
-        self.calendar_path = os.path.join(data_dir, calendar_file)
-        self.suspend_path = os.path.join(data_dir, suspend_file)
-        self.feature_dir = os.path.join(data_dir, feature_dir)
+        self.suspensions = {}
+        suspend_path = root / (suspend_file or "suspend/suspend.csv")
+        if suspend_file is not None or suspend_path.exists():
+            events = pd.read_csv(suspend_path, dtype=str, keep_default_na=False,
+                                 usecols=["ts_code", "trade_date", "suspend_type", "suspend_timing"])
+            full_day = events.loc[(events["suspend_type"] == "S") &
+                                  (events["suspend_timing"].str.strip() == "")]
+            self.suspensions = {code: set(dates.map(iso_day))
+                                for code, dates in full_day.groupby("ts_code")["trade_date"]}
+        else:
+            print("未提供停复牌记录，报告中的行情缺口仍需核对全天停牌。", file=sys.stderr)
 
-        # 校验区间（全局）
-        self.start_date = start_date
-        self.end_date = end_date
+        self.listings = {}
+        stock_list_path = root / (stock_list_file or "stock_list.csv")
+        if stock_list_file is not None or stock_list_path.exists():
+            stocks = pd.read_csv(stock_list_path, dtype=str, keep_default_na=False,
+                                 usecols=["ts_code", "list_date", "delist_date"])
+            for stock in stocks.itertuples(index=False):
+                if not stock.ts_code or stock.ts_code in self.listings:
+                    raise ValueError(f"股票名录代码为空或重复：{stock.ts_code!r}")
+                listed = iso_day(stock.list_date) if stock.list_date else None
+                delisted = iso_day(stock.delist_date) if stock.delist_date else None
+                if listed and delisted and listed > delisted:
+                    raise ValueError(f"{stock.ts_code} 的退市日期早于上市日期")
+                self.listings[stock.ts_code] = (listed, delisted)
 
-        self.calendar_df = self._load_trading_calendar()
-        self.suspend_df = self._load_suspend_data()
+    def get_trading_days(self, start_date, end_date):
+        return {d for d in self.calendar if start_date <= d <= end_date}
 
-    def _load_trading_calendar(self) -> pd.DataFrame:
-        if not os.path.exists(self.calendar_path):
-            raise FileNotFoundError(f"交易日历不存在: {self.calendar_path}")
+    def get_suspend_days(self, ts_code, start_date, end_date):
+        return {d for d in self.suspensions.get(ts_code, ()) if start_date <= d <= end_date}
 
-        df = pd.read_csv(self.calendar_path, dtype={"Date": str})
-        df = df[df["Exchange"] == self.exchange]
-        return df
+    def _check_dates(self, code, data_dates, listed=None):
+        master_listed, delisted = self.listings.get(code, (None, None))
+        start = max(self.start_date, master_listed or listed or self.start_date)
+        end = self.end_date
+        if delisted:
+            last_day = datetime.strptime(delisted, "%Y-%m-%d").date() - timedelta(days=1)
+            end = min(end, last_day.isoformat())
 
-    def get_trading_days(self, start_date: str, end_date: str) -> Set[str]:
-        df = self.calendar_df
-        df = df[(df["Date"] >= start_date) & (df["Date"] <= end_date)]
-        return set(df["Date"].tolist())
-
-    def _load_suspend_data(self) -> pd.DataFrame:
-        if not os.path.exists(self.suspend_path):
-            return pd.DataFrame(columns=["ts_code", "trade_date", "suspend_type"])
-
-        df = pd.read_csv(self.suspend_path, dtype={"trade_date": str})
-        df = df[df["suspend_type"] == "S"]
-        return df
-
-    def get_suspend_days(
-        self, ts_code: str, start_date: str, end_date: str
-    ) -> Set[str]:
-        df = self.suspend_df
-        df = df[df["ts_code"] == ts_code]
-        df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
-
-        trade_dates = pd.to_datetime(df["trade_date"], format="%Y%m%d").dt.strftime(
-            "%Y-%m-%d"
-        )
-
-        return set(trade_dates.tolist())
-
-    def check_single_stock(self, stock_file: str) -> Dict:
-        df = pd.read_csv(stock_file, dtype={"Date": str})
-        ts_code = os.path.basename(stock_file).replace(".csv", "")
-
-        if "Date" not in df.columns:
-            raise ValueError(f"{ts_code} 数据中缺少 Date 字段")
-
-        data_dates = set(df["Date"].tolist())
-
-        data_start = df["Date"].min()
-        data_end = df["Date"].max()
-
-        # 实际校验区间（取交集）
-        start_date = max(data_start, self.start_date) if self.start_date else data_start
-        end_date = min(data_end, self.end_date) if self.end_date else data_end
-
-        if start_date > end_date:
-            return {
-                "ts_code": ts_code,
-                "start_date": start_date,
-                "end_date": end_date,
-                "trading_days": 0,
-                "suspend_days": 0,
-                "data_days": 0,
-                "missing_cnt": 0,
-                "missing_ratio": 0.0,
-                "missing_days": [],
-            }
-
-        trading_days = self.get_trading_days(start_date, end_date)
-        suspend_days = self.get_suspend_days(ts_code, start_date, end_date)
-
-        # 仅保留区间内的数据日期
-        data_dates = {d for d in data_dates if start_date <= d <= end_date}
-
-        covered_days = data_dates | suspend_days
-        missing_days = trading_days - covered_days
-
+        trading = self.get_trading_days(start, end)
+        suspended = trading & self.get_suspend_days(code, start, end)
+        expected = trading - suspended
+        missing = expected - data_dates
         return {
-            "ts_code": ts_code,
-            "start_date": start_date,
-            "end_date": end_date,
-            "trading_days": len(trading_days),
-            "suspend_days": len(suspend_days),
-            "data_days": len(data_dates),
-            "missing_cnt": len(missing_days),
-            "missing_ratio": (
-                len(missing_days) / len(trading_days) if trading_days else 0.0
-            ),
-            "missing_days": sorted(missing_days),
+            "ts_code": code, "start_date": start, "end_date": end,
+            "trading_days": len(trading), "suspend_days": len(suspended),
+            "expected_days": len(expected), "data_days": len(trading & data_dates),
+            "missing_cnt": len(missing), "missing_days": sorted(missing),
+            "missing_ratio": len(missing) / len(expected) if expected else 0.0,
         }
 
-    def check_all_stocks(self) -> List[Dict]:
-        stock_files = glob.glob(os.path.join(self.feature_dir, "*.csv"))
+    def check_single_stock(self, stock_file):
+        path = Path(stock_file)
+        frame = pd.read_csv(path, dtype=str, keep_default_na=False,
+                            usecols=lambda col: col in ("Date", "List_date"))
+        if "Date" not in frame:
+            raise ValueError("缺少 Date 字段")
+        if frame.empty:
+            raise ValueError("行情文件没有数据行")
+        listed = None
+        if "List_date" in frame and not self.listings.get(path.stem, (None, None))[0]:
+            listed_dates = {iso_day(d) for d in frame["List_date"].unique() if d.strip()}
+            if len(listed_dates) > 1:
+                raise ValueError("行情文件中有多个上市日期")
+            listed = next(iter(listed_dates), None)
+        return self._check_dates(path.stem, set(frame["Date"].map(iso_day)), listed)
+
+    def check_all_stocks(self):
+        if not self.feature_dir.is_dir():
+            raise FileNotFoundError(f"行情目录不存在：{self.feature_dir}")
+        files = {path.stem: path for path in self.feature_dir.glob("*.csv")}
+        self.valid_files = self.failed_files = self.missing_files = 0
         results = []
-
-        for stock_file in stock_files:
-            try:
-                result = self.check_single_stock(stock_file)
+        for code in sorted(files.keys() | self.listings.keys()):
+            if code in files:
+                try:
+                    result = self.check_single_stock(files[code])
+                except (OSError, ValueError) as exc:
+                    print(f"[ERROR] {files[code]}：{exc}", file=sys.stderr)
+                    self.failed_files += 1
+                    continue
+                self.valid_files += 1
+            else:
+                result = self._check_dates(code, set())
+                if result["expected_days"]:
+                    self.missing_files += 1
+            if result["trading_days"]:
                 results.append(result)
-            except Exception as e:
-                print(f"[ERROR] {stock_file}: {e}")
-
         return results
 
     @staticmethod
-    def summary(results: List[Dict]) -> Dict:
-        total_stocks = len(results)
-        stocks_with_missing = sum(r["missing_cnt"] > 0 for r in results)
-
-        total_missing_days = sum(r["missing_cnt"] for r in results)
-        total_trading_days = sum(r["trading_days"] for r in results)
-
+    def summary(results):
+        expected = sum(r["expected_days"] for r in results)
+        missing = sum(r["missing_cnt"] for r in results)
         return {
-            "total_stocks": total_stocks,
-            "stocks_with_missing_ratio": (
-                stocks_with_missing / total_stocks if total_stocks else 0.0
-            ),
-            "missing_day_ratio": (
-                total_missing_days / total_trading_days if total_trading_days else 0.0
-            ),
+            "total_stocks": len(results),
+            "stocks_with_missing_ratio": (sum(r["missing_cnt"] > 0 for r in results) / len(results)
+                                          if results else None),
+            "missing_day_ratio": missing / expected if expected else None,
         }
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="A股个股数据质量校验（交易日 + 停复牌）"
-    )
-    parser.add_argument("--data_dir", required=True, type=str, help="数据根目录")
-    parser.add_argument(
-        "--start_date", type=str, default=None, help="开始日期（YYYY-MM-DD）"
-    )
-    parser.add_argument(
-        "--end_date", type=str, default=None, help="结束日期（YYYY-MM-DD）"
-    )
-    parser.add_argument("--topk", default=10, type=int, help="输出缺失率最高的股票数量")
+    parser = argparse.ArgumentParser(description="按交易日历和上市区间检查股票日线缺失日期")
+    parser.add_argument("--data_dir", required=True, help="数据根目录")
+    parser.add_argument("--calendar_file", default="calendars/trade_days.csv", help="开市日历 CSV")
+    parser.add_argument("--feature_dir", default="features/daily", help="股票日线目录")
+    parser.add_argument("--suspend_file", help="停复牌 CSV，默认查找 suspend/suspend.csv")
+    parser.add_argument("--stock_list_file", help="股票名录 CSV，默认查找 stock_list.csv")
+    parser.add_argument("--start_date", help="起始日期（含，YYYY-MM-DD）")
+    parser.add_argument("--end_date", help="结束日期（含，YYYY-MM-DD）")
+    parser.add_argument("--topk", type=int, default=10, help="输出缺失率最高的股票数量")
     args = parser.parse_args()
 
-    checker = DataQualityChecker(
-        data_dir=args.data_dir, start_date=args.start_date, end_date=args.end_date
-    )
+    try:
+        checker = DataQualityChecker(args.data_dir, calendar_file=args.calendar_file,
+                                     feature_dir=args.feature_dir, suspend_file=args.suspend_file,
+                                     stock_list_file=args.stock_list_file, start_date=args.start_date,
+                                     end_date=args.end_date)
+        results = checker.check_all_stocks()
+    except (OSError, ValueError) as exc:
+        print(f"校验失败：{exc}", file=sys.stderr)
+        return 1
 
-    results = checker.check_all_stocks()
-    summary = checker.summary(results)
+    print(f"成功读取 {checker.valid_files} 个文件，读取失败 {checker.failed_files} 个，"
+          f"名录中应有行情但缺文件 {checker.missing_files} 个")
+    if not checker.valid_files or not results:
+        print("没有有效行情输入或区间内没有适用股票，无法完成校验。", file=sys.stderr)
+        return 1
 
-    print("\n====== 数据质量汇总 ======")
-    for k, v in summary.items():
-        print(f"{k}: {v}")
-
-    print("\n====== 缺失率最高的股票 ======")
-    bad_cases = sorted(results, key=lambda x: x["missing_ratio"], reverse=True)[
-        : args.topk
-    ]
-
-    for r in bad_cases:
-        print(
-            f"{r['ts_code']} | "
-            f"missing_ratio={r['missing_ratio']:.4f} | "
-            f"missing_cnt={r['missing_cnt']} | "
-            f"missing_days={r['missing_days'][:10]}"
-        )
+    for key, value in checker.summary(results).items():
+        print(f"{key}: {value if value is not None else 'N/A'}")
+    for row in sorted(results, key=lambda r: r["missing_ratio"], reverse=True)[:args.topk]:
+        print(f"{row['ts_code']} | missing_ratio={row['missing_ratio']:.4f} | "
+              f"missing_cnt={row['missing_cnt']} | missing_days={row['missing_days'][:10]}")
+    return 1 if checker.failed_files else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
