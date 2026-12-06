@@ -4,28 +4,27 @@ A 股量化选股的数据准备工具。`aiq-tushare` 将股票基础信息、�
 
 ## 安装与连接
 
-在项目根目录安装采集器。`list` 可在配置凭据前运行，显示每个任务的接口名、目标表以及是否需要日期。
+在项目根目录执行以下命令即可安装项目及全部 Python 依赖。`aiq-tushare list` 可在配置凭据前运行，查看各任务的接口名、目标表和日期要求。
 
 ```bash
-python3 -m pip install -e '.[tushare]'
+pip3 install -e .
 aiq-tushare list
 ```
 
 准备一个已有的 MySQL 数据库，以及拥有所需接口权限的 Tushare Pro Token。若还要使用仓库中的 CSV 导出脚本，请使用库名 `stock_info`。数据库账号同步数据需要 `SELECT`、`INSERT`、`UPDATE` 权限，建表还需 `CREATE` 权限。
 
-在 Bash 中设置数据库地址和账号，按提示输入密码和 Token。
+将下面四行加入服务器账号的 `~/.bash_profile`，把示例值换成实际的数据库地址、用户名、密码和 Tushare Token。
 
 ```bash
-export AIQ_MYSQL_HOST=127.0.0.1
-export AIQ_MYSQL_USER=YOUR_USER
-read -rs -p 'MySQL password: ' AIQ_MYSQL_PASSWORD
-echo
-read -rs -p 'Tushare token: ' TUSHARE_TOKEN
-echo
-export AIQ_MYSQL_PASSWORD TUSHARE_TOKEN
+export AIQ_MYSQL_HOST='127.0.0.1'
+export AIQ_MYSQL_USER='YOUR_USER'
+export AIQ_MYSQL_PASSWORD='YOUR_PASSWORD'
+export TUSHARE_TOKEN='YOUR_TUSHARE_TOKEN'
 ```
 
-采集器默认连接 `3306` 端口的 `stock_info` 库。自定义连接可设置 `AIQ_MYSQL_PORT` 和 `AIQ_MYSQL_DATABASE`。设置 `AIQ_MYSQL_SSL_CA` 为 CA 文件路径后，采集器会校验服务器证书和主机名。
+保存后执行一次 `source ~/.bash_profile`，以后每次登录 Bash 时会自动加载。
+
+默认端口为 `3306`，库名为 `stock_info`。需要自定义时可添加 `export AIQ_MYSQL_PORT=3307` 或 `export AIQ_MYSQL_DATABASE='YOUR_DATABASE'`。需要校验服务器证书和主机名时，可添加 `export AIQ_MYSQL_SSL_CA='/path/to/ca.pem'`。
 
 ## 采集 Tushare 数据
 
@@ -43,7 +42,24 @@ aiq-tushare init all
 aiq-tushare sync all --start 20250101 --end 20250131
 ```
 
-**日常更新与定向补数。** 省略 `--end` 即更新一天。可用任务名缩小采集范围，或用 `--codes` 选择股票。交易日历按交易所查询，使用 `--codes` 时应单独列出股票任务。
+### 只同步指定的一张或多张表
+
+在 `sync` 后填写任务名，多个任务名用空格分隔，按输入顺序同步。运行 `aiq-tushare list` 可查看任务与 MySQL 表名的对应关系，例如 `ts_quotation_suspend_d` 对应 `suspend_d`。首次建表也可以指定范围，如 `aiq-tushare init suspend_d` 或 `aiq-tushare init daily daily_basic adj_factor`。
+
+```bash
+# 单表：只同步指定日期的停复牌记录
+aiq-tushare sync suspend_d --start 20250205
+
+# 多表：同步同一区间的日线、每日指标和复权因子
+aiq-tushare sync daily daily_basic adj_factor --start 20250101 --end 20250131
+
+# 股票名录单独同步时无需日期
+aiq-tushare sync stock_basic
+```
+
+### 日常更新与定向补数
+
+省略 `--end` 即更新一天。`--codes` 用于进一步限定股票代码。交易日历按交易所查询，使用 `--codes` 时应单独列出股票任务。
 
 ```bash
 # 更新一天的全部基础数据
@@ -86,11 +102,9 @@ python3 -m tools.collection.collect_stock_features \
 
 ## 分钟数据与质量检查
 
-分钟处理和字段缺失率统计使用 `pandas`，分钟处理另需 `tqdm`。分钟处理只需按股票代码命名的分钟 CSV（如 `000001.SZ.csv`），文件需含 `trade_time, open, close, high, low, vol, amount`。
+分钟处理读取按股票代码命名的分钟 CSV（如 `000001.SZ.csv`），文件需含 `trade_time, open, close, high, low, vol, amount`。
 
 ```bash
-python3 -m pip install pandas tqdm
-
 python3 -m tools.processing.process_stock_intraday_features \
   --src_minute_dir ./raw/5min \
   --dst_dir ./data/features/5min
@@ -107,5 +121,5 @@ python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/featur
 | 工具 | 用途与前提 |
 | --- | --- |
 | [抓取 iFind 指数数据](tools/crawler/fetch_index_features_from_ths.py) | 使用 iFind 访问 Token，将指数数据写入 CSV，供后续入库 |
-| [数据库导出](tools/operations/export_db_to_file.py) / [文件导入](tools/operations/import_file_to_db.py) | 需安装 `pandas sqlalchemy pymysql` 并配置脚本中的 `DB_URI`。导入入口固定写入 `ths_idx_index_daily`。处理 Excel 文件时按格式补装 `openpyxl` 或 `xlrd` |
+| [数据库导出](tools/operations/export_db_to_file.py) / [文件导入](tools/operations/import_file_to_db.py) | 在 MySQL 与 CSV、Excel 文件之间导入导出。运行前配置脚本中的 `DB_URI`，导入入口固定写入 `ths_idx_index_daily` |
 | [历史指数成分加工草稿](tools/processing/process_index_constituents.py) | 根据成分详情、历史进出记录和日历生成每日成分，使用前需调整本机路径并校正历史还原逻辑 |

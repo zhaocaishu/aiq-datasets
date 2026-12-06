@@ -1,11 +1,6 @@
 from setuptools import find_packages, setup
 
 
-def requirements(path):
-    with open(path, 'r') as fd:
-        return [r.strip() for r in fd.readlines()]
-
-
 def readme():
     with open('README.md', encoding='utf-8') as f:
         return f.read()
@@ -13,7 +8,16 @@ def readme():
 
 setup(
     name="aiq-datasets",
-    extras_require={"tushare": ["requests>=2.20", "mysql-connector-python>=8.0.14"]},
+    install_requires=[
+        "mysql-connector-python>=8.0.14",
+        "openpyxl",
+        "pandas",
+        "PyMySQL",
+        "requests>=2.20",
+        "SQLAlchemy",
+        "tqdm",
+        "xlrd",
+    ],
     package_data={"aiq_tushare": ["sql/*.sql"]},
     entry_points={"console_scripts": ["aiq-tushare=aiq_tushare.cli:main"]},
     packages=find_packages(exclude=(
