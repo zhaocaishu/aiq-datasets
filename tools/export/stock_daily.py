@@ -131,7 +131,7 @@ def daily_query(tables):
 
 
 def industry_date(value):
-    # 行业区间来自外部文件，兼容紧凑日期、ISO 日期及表格导入的日期格式。
+    # 统一为与日线交易日一致的 ISO 日期，再比较行业有效期。
     text = str(value).strip()
     if text.endswith(".0"):
         text = text[:-2]
@@ -148,7 +148,7 @@ def industry_date(value):
 
 def read_industries(cursor):
     cursor.execute(
-        "SELECT ts_code, in_date, out_date, l1_name, l2_name FROM ts_idx_industry_cons"
+        f"SELECT ts_code, in_date, out_date, l1_name, l2_name FROM ts_idx_index_member_all"
     )
     periods = defaultdict(list)
     for code, start, end, l1, l2 in cursor:
@@ -171,7 +171,7 @@ def industry_on(day, periods):
     matches = {
         classes
         for start, end, classes in periods
-        if start <= day and (end is None or day < end)
+        if start <= day and (end is None or day <= end)
     }
     return matches.pop() if len(matches) == 1 else (None, None)
 
@@ -222,7 +222,7 @@ class ExportCodeData:
             securities = cursor.fetchall()
             print(f"股票名录中具有日线行情的证券共 {len(securities)} 只")
             industries = (
-                read_industries(cursor) if "ts_idx_industry_cons" in tables else {}
+                read_industries(cursor) if "ts_idx_index_member_all" in tables else {}
             )
             query = daily_query(tables)
 

@@ -1,39 +1,3 @@
-# 申万行业成分表名
-INDUSTRY_CONS_TABLE_NAME = "ts_idx_industry_cons"
-
-# 申万行业成分表DDL
-INDUSTRY_CONS_TABLE_DDL = """
-CREATE TABLE ts_idx_industry_cons (
-  l1_code varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '一级行业代码',
-  l1_name varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '一级行业名称',
-  l2_code varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '二级行业代码',
-  l2_name varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '二级行业名称',
-  l3_code varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '三级行业代码',
-  l3_name varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '三级行业名称',
-  ts_code varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '成分股票代码',
-  ts_name varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '成分股票名称',
-  in_date varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '纳入日期',
-  out_date varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '剔除日期',
-  is_new varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '是否最新: Y是N否',
-  UNIQUE KEY uni_index_code_ts_code (l3_code,ts_code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='申万行业成分构成(分级)' |
-"""
-
-# 申万行业成分表字段映射
-INDUSTRY_CONS_COLUMN_MAP = {
-    "L1代码": "l1_code",
-    "L1名称": "l1_name",
-    "L2代码": "l2_code",
-    "L2名称": "l2_name",
-    "L3代码": "l3_code",
-    "L3名称": "l3_name",
-    "成分股票代码": "ts_code",
-    "成分股票名称": "ts_name",
-    "纳入日期": "in_date",
-    "剔除日期": "out_date",
-    "是否最新Y是N否": "is_new",
-}
-
 # 指数成分表名
 INDEX_CONS_TABLE_NAME = "ts_idx_index_cons"
 
