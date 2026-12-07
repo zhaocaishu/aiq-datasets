@@ -181,7 +181,7 @@ python3 -m tools.processing.process_stock_intraday_features
 # 按交易日历覆盖区间和默认参考文件路径检查
 python3 -m tools.validation.check_stock_missing_data --data_dir ./data
 
-# 检查指定日期区间，列出缺失率最高的 20 只股票
+# 检查指定日期区间，最多列出 20 只存在缺口的股票
 python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
   --start_date 2008-01-01 --end_date 2025-12-31 --topk 20
 ```
@@ -201,7 +201,11 @@ python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
 
 默认路径下缺少股票名录或停复牌文件时，脚本会提示并继续检查，退市后的开市日或全天停牌日可能计为缺失。显式指定的 `--stock_list_file` 和 `--suspend_file` 必须存在。
 
-默认检查区间为交易日历覆盖的全部日期。指定 `--start_date` 和 `--end_date` 时包含起止日期，两者相同表示仅检查该日。若日历包含未来开市日，可将 `--end_date` 设为本批次行情的截止日期。报告默认列出缺失率最高的 10 只股票，`--topk` 可调整股票数量。每只股票最多列出最早的 10 个缺失日期。[交易日覆盖检查脚本](tools/validation/check_stock_missing_data.py)
+默认检查区间为交易日历覆盖的全部日期。`--start_date` 和 `--end_date` 均包含当天，两者相同表示仅检查该日。若日历包含未来开市日，可将 `--end_date` 设为本批次行情的截止日期。
+
+报告先列出日线文件总数、处理成功数和失败数。每个成功处理的文件对应一只股票。只要检查区间内有一个开市日落在该股上市有效期内，该股票就计入参检数。其余股票按未参检原因列出数量。
+
+有缺失的股票占比等于至少缺一天日线的股票数除以参检股票数。日线记录缺失率等于所有参检股票的缺失记录总数除以应有记录总数，每只股票每个应有交易日计一条。明细仅列出存在缺口的股票，按交易日缺失率降序排列，默认最多 10 只，可通过 `--topk` 调整。每只股票最多展示最早的 10 个缺失日期。[交易日覆盖检查脚本](tools/validation/check_stock_missing_data.py)
 
 输入日期支持 `YYYYMMDD` 和 `YYYY-MM-DD` 两种格式。交易日历及日线文件中的 `Date`、停复牌记录中的 `trade_date` 均为必填字段。日线文件包含 `List_date` 列时，每条记录均须提供有效值，且同一文件内的上市日期须一致。日期格式无效时，错误信息包含文件路径和列名。停牌时段 `suspend_timing` 允许使用空白、`NULL` 或 `\N` 表示缺失。
 

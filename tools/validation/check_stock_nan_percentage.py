@@ -37,7 +37,9 @@ def calculate_nan_percentage(directory_path, expected_fields=None):
         total_rows += len(frame)
 
     failed = len(files) - len(file_columns)
-    print(f"成功读取 {len(file_columns)} 个文件，失败 {failed} 个，有效数据 {total_rows} 行")
+    print(
+        f"成功读取 {len(file_columns)} 个文件，失败 {failed} 个，有效数据 {total_rows} 行"
+    )
     if not total_rows:
         raise ValueError("没有有效数据行，无法计算缺失率")
 
@@ -47,10 +49,12 @@ def calculate_nan_percentage(directory_path, expected_fields=None):
             print(f"{path.name} 缺少字段: {', '.join(missing_fields)}")
 
     missing = total_rows - pd.Series(non_null_counts, dtype="int64")
-    result = pd.DataFrame({
-        "NaN_Count": missing,
-        "NaN_Percentage(%)": (missing / total_rows * 100).round(4),
-    }).sort_values("NaN_Percentage(%)", ascending=False)
+    result = pd.DataFrame(
+        {
+            "NaN_Count": missing,
+            "NaN_Percentage(%)": (missing / total_rows * 100).round(4),
+        }
+    ).sort_values("NaN_Percentage(%)", ascending=False)
     print(result.to_string())
     if failed:
         raise ValueError(f"{failed} 个文件读取失败，以上统计仅包含成功读取的文件")
@@ -74,8 +78,13 @@ def schema_fields(name):
 def main():
     parser = argparse.ArgumentParser(description="统计 CSV 的字段缺失率")
     parser.add_argument("-i", "--input_dir", required=True, help="包含 CSV 的目录")
-    parser.add_argument("--schema", type=schema_fields, dest="expected_fields", metavar="{daily,minute}",
-                        help="额外检查股票日线或标准分钟行情表头。省略时按输入文件出现过的字段统计")
+    parser.add_argument(
+        "--schema",
+        type=schema_fields,
+        dest="expected_fields",
+        metavar="{daily,minute}",
+        help="额外检查股票日线或标准分钟行情表头。省略时按输入文件出现过的字段统计",
+    )
     args = parser.parse_args()
     try:
         calculate_nan_percentage(args.input_dir, args.expected_fields)
