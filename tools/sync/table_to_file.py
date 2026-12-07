@@ -14,7 +14,7 @@ def export_table_to_file(table_name: str, db_uri: str, output_file: str) -> None
     """将整张表导出到 CSV 或 XLSX，无后缀的文件名默认补 .csv。"""
     path = Path(output_file)
     if basename(output_file) in ("", ".", "..") or path.is_dir():
-        raise ValueError("--export_file 需要包含文件名，例如 ./data/suspend/suspend_d.csv")
+        raise ValueError("--export_file 需要包含文件名，例如 ./data/reference/suspend_d.csv")
     if not path.suffix:
         path = path.with_suffix(".csv")
     suffix = path.suffix.lower()

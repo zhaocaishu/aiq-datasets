@@ -108,14 +108,16 @@ python3 -m tools.export.stock_daily --save_dir ./data
 
 每日指标、复权因子、涨跌停价及资金流向均为补充字段。缺少对应的辅助表或当日记录时，导出程序保留日线记录，并将相关字段留空。
 
-### 导出停复牌参考文件
+### 导出股票名录与停复牌记录
 
-`table_to_file` 将 `--table_name` 指定的表全量导出到 `--export_file`。输出格式由扩展名决定，支持 `.csv` 和 `.xlsx`。省略扩展名时自动添加 `.csv`。以下命令创建输出目录，并将停复牌记录导出至交易日覆盖检查的默认路径。
+`table_to_file` 将 `--table_name` 指定的表全量导出到 `--export_file`。输出格式由扩展名决定，支持 `.csv` 和 `.xlsx`。省略扩展名时自动添加 `.csv`。以下命令将股票名录和停复牌记录导出到交易日覆盖检查默认使用的 `reference/` 目录。
 
 ```bash
-mkdir -p ./data/suspend
+mkdir -p ./data/reference
+python3 -m tools.sync.table_to_file --table_name ts_basic_stock_list \
+  --export_file ./data/reference/stock_list.csv
 python3 -m tools.sync.table_to_file --table_name ts_quotation_suspend_d \
-  --export_file ./data/suspend/suspend_d.csv
+  --export_file ./data/reference/suspend_d.csv
 ```
 
 ## 指数日线与成分股
@@ -188,11 +190,16 @@ python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
 | --- | --- | --- |
 | `calendars/trade_days.csv` | `Exchange`、`Date`。使用上交所（`SSE`）开市日 | `--calendar_file` |
 | `features/stock/daily/<股票代码>.csv` | `Date` 为必需列，`List_date` 为可选列 | `--feature_dir` |
-| `suspend/suspend_d.csv`（可选） | `ts_code, trade_date, suspend_type, suspend_timing` | `--suspend_file` |
+| `reference/stock_list.csv`（可选） | `ts_code, delist_date`。可选列 `list_status` 用于识别已退市但缺少摘牌日期的股票 | `--stock_list_file` |
+| `reference/suspend_d.csv`（可选） | `ts_code, trade_date, suspend_type, suspend_timing` | `--suspend_file` |
 
-脚本从日线文件名取得股票代码。文件含有 `List_date` 列时，从上市日期与检查起始日期中较晚的一天开始检查。缺少该列时，从检查起始日期开始。所有股票统一检查至区间截止日期。对区间内已退市的股票，退市后的开市日也可能计为缺失。
+参检股票由日线目录中已有的 CSV 文件确定。脚本从文件名取得股票代码，在股票名录中匹配摘牌生效日 `delist_date`。日线文件含 `List_date` 时，从上市日期与检查起始日期中较晚的一天开始检查。缺少该列时，从检查起始日期开始。
 
-每只股票的**交易日缺失率**等于缺少日线记录的应有交易日数除以应有交易日总数。应有交易日取该股票检查区间内的上交所开市日，再扣除停复牌记录标明的全天停牌日。缺少停复牌参考文件时，全天停牌日可能计为缺失。显式指定的 `--suspend_file` 必须存在。应有交易日数为零时，该股票的缺失率记为零。
+有摘牌日期的股票仅检查区间内早于摘牌生效日的开市日，其余股票检查至指定截止日。若名录标记股票已退市（`list_status=D`）但缺少摘牌日期，或日线文件中存在摘牌生效日及以后的行情，脚本报告该股票文件错误。
+
+每只股票的**交易日缺失率**等于缺少日线记录的应有交易日数除以应有交易日总数。应有交易日取该股票检查区间内的上交所开市日，再扣除停复牌记录标明的全天停牌日。应有交易日数为零时，该股票的缺失率记为零。
+
+默认路径下缺少股票名录或停复牌文件时，脚本会提示并继续检查，退市后的开市日或全天停牌日可能计为缺失。显式指定的 `--stock_list_file` 和 `--suspend_file` 必须存在。
 
 默认检查区间为交易日历覆盖的全部日期。指定 `--start_date` 和 `--end_date` 时包含起止日期，两者相同表示仅检查该日。若日历包含未来开市日，可将 `--end_date` 设为本批次行情的截止日期。报告默认列出缺失率最高的 10 只股票，`--topk` 可调整股票数量。每只股票最多列出最早的 10 个缺失日期。[交易日覆盖检查脚本](tools/validation/check_stock_missing_data.py)
 

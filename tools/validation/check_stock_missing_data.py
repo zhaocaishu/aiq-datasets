@@ -1,8 +1,8 @@
-"""按交易日历和全天停牌记录检查现有股票日线文件中的缺失日期。"""
+"""按上市区间、交易日历和全天停牌记录检查已有股票日线文件。"""
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -10,7 +10,8 @@ import pandas as pd
 
 
 CSV_NULLS = {"", "NULL", r"\N"}
-DEFAULT_SUSPEND_FILE = "suspend/suspend_d.csv"
+DEFAULT_STOCK_LIST_FILE = "reference/stock_list.csv"
+DEFAULT_SUSPEND_FILE = "reference/suspend_d.csv"
 
 
 @lru_cache(maxsize=32768)
@@ -35,6 +36,26 @@ def csv_days(values, path):
         raise ValueError(f"{path} 的 {values.name} 列：{exc}") from exc
 
 
+def read_stock_delist_dates(path):
+    frame = pd.read_csv(
+        path, dtype=str, keep_default_na=False,
+        usecols=lambda col: col in ("ts_code", "list_status", "delist_date"),
+    )
+    for field in ("ts_code", "delist_date"):
+        if field not in frame:
+            raise ValueError(f"{path} 缺少 {field} 列")
+    codes = frame["ts_code"].str.strip()
+    if codes.str.upper().isin(CSV_NULLS).any() or codes.duplicated().any():
+        raise ValueError(f"{path} 的股票代码为空或重复")
+    dates = frame["delist_date"]
+    known = ~dates.str.strip().str.upper().isin(CSV_NULLS)
+    delist_dates = dict(zip(codes[known], csv_days(dates[known], path)))
+    if "list_status" in frame:
+        retired = frame["list_status"].str.strip().str.upper().eq("D")
+        delist_dates.update(dict.fromkeys(codes[retired & ~known], None))
+    return delist_dates
+
+
 class DataQualityChecker:
     def __init__(
         self,
@@ -45,6 +66,7 @@ class DataQualityChecker:
         feature_dir="features/stock/daily",
         start_date=None,
         end_date=None,
+        stock_list_file=None,
     ):
         root = Path(data_dir)
         self.feature_dir = root / feature_dir
@@ -70,6 +92,13 @@ class DataQualityChecker:
             raise ValueError(
                 f"指定区间 {self.start_date} 至 {self.end_date} 内没有可校验的交易日"
             )
+
+        self.delist_dates = {}
+        stock_list_path = root / (stock_list_file or DEFAULT_STOCK_LIST_FILE)
+        if stock_list_file is not None or stock_list_path.exists():
+            self.delist_dates = read_stock_delist_dates(stock_list_path)
+        else:
+            print(f"缺少股票名录 {stock_list_path}，退市后的开市日可能计为缺失。", file=sys.stderr)
 
         self.suspensions = {}
         suspend_path = root / (suspend_file or DEFAULT_SUSPEND_FILE)
@@ -103,6 +132,17 @@ class DataQualityChecker:
     def _check_dates(self, code, data_dates, listed=None):
         start = max(self.start_date, listed) if listed else self.start_date
         end = self.end_date
+        if code in self.delist_dates:
+            delisted = self.delist_dates[code]
+            if not delisted:
+                raise ValueError("股票已退市，摘牌生效日待核实")
+            if listed and delisted < listed:
+                raise ValueError(f"摘牌生效日 {delisted} 早于上市日 {listed}")
+            if data_dates and max(data_dates) >= delisted:
+                raise ValueError(f"摘牌生效日 {delisted} 当天或之后仍有行情，请核实")
+            if delisted <= end:
+                delist_day = datetime.strptime(delisted, "%Y-%m-%d").date()
+                end = (delist_day - timedelta(days=1)).isoformat()
 
         trading = self.get_trading_days(start, end)
         suspended = trading & self.get_suspend_days(code, start, end)
@@ -185,6 +225,9 @@ def main():
     parser.add_argument(
         "--suspend_file", help=f"停复牌 CSV，默认查找 {DEFAULT_SUSPEND_FILE}"
     )
+    parser.add_argument(
+        "--stock_list_file", help=f"股票名录 CSV，默认查找 {DEFAULT_STOCK_LIST_FILE}"
+    )
     parser.add_argument("--start_date", help="起始日期（含，YYYY-MM-DD）")
     parser.add_argument("--end_date", help="结束日期（含，YYYY-MM-DD）")
     parser.add_argument("--topk", type=int, default=10, help="输出缺失率最高的股票数量")
@@ -198,6 +241,7 @@ def main():
             suspend_file=args.suspend_file,
             start_date=args.start_date,
             end_date=args.end_date,
+            stock_list_file=args.stock_list_file,
         )
         results = checker.check_all_stocks()
     except (OSError, ValueError) as exc:
