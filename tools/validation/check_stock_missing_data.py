@@ -231,50 +231,55 @@ class DataQualityChecker:
             "missing_day_ratio": missing / expected if expected else None,
         }
 
-    def print_report(self, results, topk):
+    def print_report(self, results, topk, show_dates=False):
         total_files = self.valid_files + self.failed_files
         skipped = sum(self.skipped_reasons.values())
         print(
-            f"检查区间  {self.start_date} 至 {self.end_date}（日历内 {len(self.calendar)} 个开市日）"
+            f"检查区间  {self.start_date} 至 {self.end_date}（{len(self.calendar):,} 个开市日）"
         )
         print(
-            f"日线文件  共 {total_files} 个，成功处理 {self.valid_files} 个，失败 {self.failed_files} 个"
+            f"日线文件  共 {total_files:,} 个，成功 {self.valid_files:,} 个，失败 {self.failed_files:,} 个"
         )
-        print(f"成功文件对应的股票  参检 {len(results)} 只，未参检 {skipped} 只")
+        print(f"股票数量  参检 {len(results):,} 只，未参检 {skipped:,} 只")
         for reason, count in self.skipped_reasons.items():
-            print(f"  {reason}  {count} 只")
+            print(f"          未参检原因：{reason}（{count:,} 只）")
         if not results:
             print("没有可参检的股票，无法计算缺失率。", file=sys.stderr)
             return
 
         stats = self.summary(results)
         print(
-            f"有缺失的股票  {stats['stocks_with_missing']} 只 / 参检 {stats['total_stocks']} 只"
+            f"\n缺失股票  {stats['stocks_with_missing']:,} 只 / 参检 {stats['total_stocks']:,} 只"
             f"（{stats['stocks_with_missing_ratio']:.2%}）"
         )
         if stats["expected_records"]:
             print(
-                f"日线记录  缺失 {stats['missing_records']} 条 / 应有 {stats['expected_records']} 条"
-                f"（{stats['missing_day_ratio']:.2%}，每只股票每个应交易日计一条）"
+                f"缺失日线  {stats['missing_records']:,} 条 / 应有 {stats['expected_records']:,} 条"
+                f"（{stats['missing_day_ratio']:.2%}）"
             )
         else:
             print(
-                "日线记录  应有 0 条，缺失率不适用（参检股票在区间内的开市日均为全天停牌日）"
+                "缺失日线  应有 0 条，缺失率不适用（区间内应检查的开市日均为全天停牌日）"
             )
 
         if not stats["stocks_with_missing"] or topk <= 0:
             return
         gaps = (row for row in results if row["missing_cnt"])
         top = sorted(gaps, key=lambda row: row["missing_ratio"], reverse=True)[:topk]
-        print(f"\n缺失明细（按缺失率降序，列出 {len(top)} 只）")
+        print(f"\n缺失率排名（显示 {len(top):,} / {stats['stocks_with_missing']:,} 只）")
+        print("股票代码   缺失天数  应有天数    缺失率  首个缺失日")
         for row in top:
-            dates = "、".join(row["missing_days"][:10])
-            if row["missing_cnt"] > 10:
-                dates += f"（另有 {row['missing_cnt'] - 10} 天）"
             print(
-                f"{row['ts_code']}  缺失 {row['missing_cnt']} 天 / 应有 {row['expected_days']} 天"
-                f"（{row['missing_ratio']:.2%}）  缺失日期 {dates}"
+                f"{row['ts_code']:<9}  {row['missing_cnt']:>8,}  {row['expected_days']:>8,}  "
+                f"{row['missing_ratio']:>8.2%}  {row['missing_days'][0]}"
             )
+        if show_dates:
+            print("\n缺失日期（每只股票最多列出最早 10 天）")
+            for row in top:
+                dates = row["missing_days"][:10]
+                print(f"{row['ts_code']:<9}  {'  '.join(dates[:5])}")
+                if len(dates) > 5:
+                    print(f"           {'  '.join(dates[5:])}")
 
 
 def main():
@@ -297,6 +302,9 @@ def main():
     parser.add_argument("--start_date", help="起始日期（含，YYYY-MM-DD）")
     parser.add_argument("--end_date", help="结束日期（含，YYYY-MM-DD）")
     parser.add_argument("--topk", type=int, default=10, help="输出缺失率最高的股票数量")
+    parser.add_argument(
+        "--show_dates", action="store_true", help="列出排名中每只股票最早的 10 个缺失日期"
+    )
     args = parser.parse_args()
 
     try:
@@ -314,7 +322,7 @@ def main():
         print(f"校验失败：{exc}", file=sys.stderr)
         return 1
 
-    checker.print_report(results, args.topk)
+    checker.print_report(results, args.topk, show_dates=args.show_dates)
     return 1 if checker.failed_files or not results else 0
 
 
