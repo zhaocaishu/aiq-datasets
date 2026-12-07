@@ -215,7 +215,8 @@ class ExportCodeData:
             cursor.execute(
                 "SELECT s.ts_code, s.market, DATE_FORMAT(s.list_date, '%Y-%m-%d') "
                 "FROM ts_basic_stock_list s "
-                "WHERE EXISTS (SELECT 1 FROM ts_quotation_daily d WHERE d.ts_code = s.ts_code) "
+                "WHERE s.exchange IN ('SSE', 'SZSE') "
+                "AND EXISTS (SELECT 1 FROM ts_quotation_daily d WHERE d.ts_code = s.ts_code) "
                 "ORDER BY s.ts_code"
             )
             securities = cursor.fetchall()
