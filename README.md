@@ -90,7 +90,7 @@ python3 -m tools.export.stock_daily --save_dir ./data
 | 输出文件（相对于 `--save_dir`） | 数据来源与导出范围 |
 | --- | --- |
 | `calendars/trade_days.csv` | 从 `ts_basic_trade_cal` 提取开市记录，输出交易所代码 `Exchange` 和交易日期 `Date`。[交易日历脚本](tools/export/trading_calendar.py) |
-| `features/daily/<股票代码>.csv` | 导出股票名录与日线表中同时存在的 `ts_code`。证券代码发生变更时，新旧代码分别匹配。名录中的退市、暂停上市及 ST 股票均保留已有历史行情。[股票日线脚本](tools/export/stock_daily.py) |
+| `features/stock/daily/<股票代码>.csv` | 导出股票名录与日线表中均有记录的沪深股票。证券代码发生变更时，新旧代码分别匹配。保留退市、暂停上市及 ST 股票已有的历史行情。[股票日线脚本](tools/export/stock_daily.py) |
 
 `stock_daily` 依赖 `ts_basic_stock_list`、`ts_quotation_daily`、`ts_basic_stock_st` 和 `ts_quotation_suspend_d` 四张表。日线及辅助表按股票代码和源表中的交易日期关联，每只股票的记录按交易日期排序。Tushare 入库日期格式为 `YYYYMMDD`，CSV 中的日期格式为 `YYYY-MM-DD`。
 
@@ -113,9 +113,9 @@ python3 -m tools.export.stock_daily --save_dir ./data
 `table_to_file` 将 `--table_name` 指定的表全量导出到 `--export_file`。输出格式由扩展名决定，支持 `.csv` 和 `.xlsx`。省略扩展名时自动添加 `.csv`。以下命令创建输出目录，并将停复牌记录导出至交易日覆盖检查的默认路径。
 
 ```bash
-mkdir -p ./data/reference
+mkdir -p ./data/suspend
 python3 -m tools.sync.table_to_file --table_name ts_quotation_suspend_d \
-  --export_file ./data/reference/suspend_d.csv
+  --export_file ./data/suspend/suspend_d.csv
 ```
 
 ## 指数日线与成分股
@@ -154,11 +154,10 @@ python3 -m tools.export.index_universe --index_name 000906.SH --save_dir ./data
 
 ## 分钟行情处理
 
-原始分钟行情按股票代码分文件存储，例如 `./raw/5min/000001.SZ.csv`。脚本从文件名提取股票代码，统一字段名称和交易时间格式，保留输入价格及采样频率。该操作仅处理本地文件，无需 MySQL 连接或复权因子。[分钟行情脚本](tools/processing/process_stock_intraday_features.py)
+原始股票 5 分钟行情按股票代码分文件存储，例如 `./raw_data/stock/5min/000001.SZ.csv`。以下命令将标准化结果写入 `./data/features/stock/5min/`，保留原文件名、价格和采样频率，统一字段名称和交易时间格式。处理仅依赖本地 CSV，无需 MySQL 连接或复权因子。可通过 `--src_minute_dir` 和 `--dst_dir` 分别指定其他输入、输出目录。[分钟行情脚本](tools/processing/process_stock_intraday_features.py)
 
 ```bash
-python3 -m tools.processing.process_stock_intraday_features \
-  --src_minute_dir ./raw/5min --dst_dir ./data/features/5min
+python3 -m tools.processing.process_stock_intraday_features
 ```
 
 | 输入文件必需字段 | 输出文件字段顺序（文件名与输入一致） |
@@ -169,7 +168,7 @@ python3 -m tools.processing.process_stock_intraday_features \
 
 | 检查项目 | 统计范围 | 报告内容 |
 | --- | --- | --- |
-| 交易日覆盖检查 | `--feature_dir` 下已有的股票日线 CSV，默认目录为 `--data_dir` 下的 `features/daily/` | 各股票在检查区间内缺少日线记录的交易日期、数量及缺失率 |
+| 交易日覆盖检查 | `--feature_dir` 下已有的股票日线 CSV，默认目录为 `--data_dir` 下的 `features/stock/daily/` | 各股票在检查区间内缺少日线记录的交易日期、数量及缺失率 |
 | 字段缺失率统计 | `--input_dir` 指定同类 CSV 文件所在目录。统计该目录下的所有 CSV 文件，包括历次导出保留的文件，仅限当前目录层级 | 各字段的缺失行数和缺失率，包括文件缺少整列的情形 |
 
 两项检查均在终端输出报告。退出码反映检查的执行状态。统计完成时返回 `0`，报告中的缺失率可以大于零。输入无效、文件读取失败或无法完成统计时返回非零退出码。
@@ -188,8 +187,8 @@ python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
 | 默认路径（相对于 `--data_dir`） | 输入字段 | 路径参数 |
 | --- | --- | --- |
 | `calendars/trade_days.csv` | `Exchange`、`Date`。使用上交所（`SSE`）开市日 | `--calendar_file` |
-| `features/daily/<股票代码>.csv` | `Date` 为必需列，`List_date` 为可选列 | `--feature_dir` |
-| `reference/suspend_d.csv`（可选） | `ts_code, trade_date, suspend_type, suspend_timing` | `--suspend_file` |
+| `features/stock/daily/<股票代码>.csv` | `Date` 为必需列，`List_date` 为可选列 | `--feature_dir` |
+| `suspend/suspend_d.csv`（可选） | `ts_code, trade_date, suspend_type, suspend_timing` | `--suspend_file` |
 
 脚本从日线文件名取得股票代码。文件含有 `List_date` 列时，从上市日期与检查起始日期中较晚的一天开始检查。缺少该列时，从检查起始日期开始。所有股票统一检查至区间截止日期。对区间内已退市的股票，退市后的开市日也可能计为缺失。
 
@@ -203,10 +202,10 @@ python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
 
 ```bash
 # 股票日线，检查标准日线表头及实际出现的扩展列
-python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/daily --schema daily
+python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/stock/daily --schema daily
 
 # 标准分钟行情
-python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/5min --schema minute
+python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/stock/5min --schema minute
 
 # 通用 CSV 按输入文件的字段并集统计，此处以指数日线为例
 python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/index/daily

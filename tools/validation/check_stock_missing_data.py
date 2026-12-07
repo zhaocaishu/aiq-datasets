@@ -10,7 +10,7 @@ import pandas as pd
 
 
 CSV_NULLS = {"", "NULL", r"\N"}
-DEFAULT_SUSPEND_FILE = "reference/suspend_d.csv"
+DEFAULT_SUSPEND_FILE = "suspend/suspend_d.csv"
 
 
 @lru_cache(maxsize=32768)

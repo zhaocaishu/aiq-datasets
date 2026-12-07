@@ -82,8 +82,14 @@ def main(minute_dir: str, dst_dir: str, workers: int = 8):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="按股票标准化分钟行情 CSV")
 
-    parser.add_argument("--src_minute_dir", required=True)
-    parser.add_argument("--dst_dir", required=True)
+    parser.add_argument(
+        "--src_minute_dir", default="./raw_data/stock/5min",
+        help="原始分钟行情目录，默认 %(default)s",
+    )
+    parser.add_argument(
+        "--dst_dir", default="./data/features/stock/5min",
+        help="标准化分钟行情的输出目录，默认 %(default)s",
+    )
     parser.add_argument("--workers", type=int, default=8)
 
     args = parser.parse_args()
