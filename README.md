@@ -48,6 +48,9 @@ export TUSHARE_TOKEN='YOUR_TUSHARE_TOKEN'
    # 更新股票名录快照
    aiq-tushare sync stock_basic
 
+   # 同步申万行业归属的当前及历史记录。可追加 --codes 000001.SZ 600000.SH 限定股票
+   aiq-tushare sync index_member_all
+
    # 同步 2025-02-05 当天的停复牌记录
    aiq-tushare sync suspend_d --start 20250205
 
@@ -55,13 +58,14 @@ export TUSHARE_TOKEN='YOUR_TUSHARE_TOKEN'
    aiq-tushare sync daily adj_factor --start 20250205 --end 20250207 \
      --codes 000001.SZ 600000.SH
 
-   # 更新股票名录，并同步其余八项任务在 2025 年 1 月的数据
+   # 同步全部任务，日期区间仅对按日期采集的任务生效
    aiq-tushare sync all --start 20250101 --end 20250131
    ```
 
 | 任务 | MySQL 目标表 | 数据内容 |
 | --- | --- | --- |
 | `stock_basic` | `ts_basic_stock_list` | 沪、深、北三所股票名录，涵盖上市（`L`）、退市（`D`）和暂停上市（`P`） |
+| `index_member_all` | `ts_idx_index_member_all` | 股票所属的申万一级至三级行业，含纳入日期、剔除日期及最新标志。[Tushare 接口说明](https://tushare.pro/document/2?doc_id=335) |
 | `trade_cal` | `ts_basic_trade_cal` | 沪深交易日历，含开市日和休市日 |
 | `daily` | `ts_quotation_daily` | 未复权股票日线 |
 | `daily_basic` | `ts_quotation_daily_basic` | 估值、换手率、股本和市值 |
@@ -71,7 +75,7 @@ export TUSHARE_TOKEN='YOUR_TUSHARE_TOKEN'
 | `stock_st` | `ts_basic_stock_st` | 每日 ST 股票名单 |
 | `suspend_d` | `ts_quotation_suspend_d` | 停复牌事件及日内停牌时段 |
 
-- **日期**　`stock_basic` 按 `ts_code` 更新采集时点的名录，无需日期。其余任务必须指定 `--start YYYYMMDD`。省略 `--end` 时仅同步当天，指定时包含起止两日。
+- **日期**　`stock_basic` 更新采集时点的股票名录，`index_member_all` 同步当前及历史行业归属，两者均无需日期。其余任务必须指定 `--start YYYYMMDD`。省略 `--end` 时仅同步当天，指定时包含起止两日。
 - **股票范围**　`--codes` 接受一个或多个以空格分隔的股票代码。`trade_cal` 按交易所采集，包含该任务的命令（含 `sync all`）无法使用 `--codes`。
 - **重复同步**　每次执行都会重新请求接口。每组查询参数的所有分页成功后提交事务，按业务唯一键新增或更新记录。本次未返回的已有记录仍保留。默认每分钟最多请求 60 次，可用 `--requests-per-minute` 调整。
 

@@ -1,4 +1,4 @@
-"""Tushare requests for the nine MySQL tables in docs/基本数据.md."""
+"""Tushare collection topics and their request parameters."""
 
 from datetime import date, timedelta
 from typing import Callable, NamedTuple
@@ -22,6 +22,16 @@ def _stock_basic_requests(start, end, codes):
         else:
             for exchange in ("SSE", "SZSE", "BSE"):
                 yield {"exchange": exchange, "list_status": status}
+
+
+def _index_member_all_requests(start, end, codes):
+    # Tushare defaults to current memberships. Request historical records as well.
+    for is_new in ("N", "Y"):
+        if codes:
+            for code in codes:
+                yield {"ts_code": code, "is_new": is_new}
+        else:
+            yield {"is_new": is_new}
 
 
 def _trade_cal_requests(start, end, codes):
@@ -119,5 +129,13 @@ TOPICS = {
         "ts_code,trade_date,suspend_timing,suspend_type",
         "ts_code,trade_date,suspend_type,suspend_timing",
         _daily_requests,
+    ),
+    "index_member_all": Topic(
+        "ts_idx_index_member_all",
+        "l1_code,l1_name,l2_code,l2_name,l3_code,l3_name,ts_code,name,in_date,out_date,is_new",
+        "ts_code,l3_code,in_date",
+        _index_member_all_requests,
+        page_size=2000,
+        dated=False,
     ),
 }
