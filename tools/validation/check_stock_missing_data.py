@@ -42,7 +42,7 @@ class DataQualityChecker:
         exchange="SSE",
         calendar_file="calendars/trade_days.csv",
         suspend_file=None,
-        feature_dir="features/daily",
+        feature_dir="features/stock/daily",
         start_date=None,
         end_date=None,
     ):
@@ -181,7 +181,7 @@ def main():
     parser.add_argument(
         "--calendar_file", default="calendars/trade_days.csv", help="开市日历 CSV"
     )
-    parser.add_argument("--feature_dir", default="features/daily", help="股票日线目录")
+    parser.add_argument("--feature_dir", default="features/stock/daily", help="股票日线目录")
     parser.add_argument(
         "--suspend_file", help=f"停复牌 CSV，默认查找 {DEFAULT_SUSPEND_FILE}"
     )
