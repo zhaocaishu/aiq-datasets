@@ -216,14 +216,15 @@ python3 -m tools.validation.check_stock_misssing_values --input_dir ./data/featu
 # 通用 CSV，按实际字段并集统计（以指数日线为例）
 python3 -m tools.validation.check_stock_misssing_values --input_dir ./data/features/index/daily
 
-# 查看缺失率最高的 20 只股票，每个字段列出缺失行数最多的 5 只，并导出完整缺失计数
+# 保存 Markdown 报告和完整缺失计数 CSV
 python3 -m tools.validation.check_stock_misssing_values --input_dir ./data/features/stock/daily \
   --schema daily --topk 20 --field_topk 5 \
-  --nan_detail_out ./data/field_missing_counts.csv
+  --nan_detail_out ./data/field_missing_counts.csv > ./data/field_missing_report.md
 ```
 
-1. **统计范围**　扫描输入目录当前层级的 CSV。省略 `--schema` 时取成功读取文件的字段并集，指定 `daily` 或 `minute` 时再加入对应标准字段。报告列出缺少整列的文件，该文件全部行均计入相应字段的缺失数。
+1. **统计范围**　扫描输入目录当前层级的 CSV。省略 `--schema` 时取成功读取文件的字段并集，指定 `daily` 或 `minute` 时再加入对应标准字段。文件缺少整列时，该文件的全部行均计入该字段的缺失数。
 2. **证券归属**　每个文件按 `Instrument` 中唯一有效的证券代码归集，同一代码的多个文件合并统计。缺少该列时使用文件名（不含扩展名）。列存在但没有有效代码或包含多个代码时，该文件报错。
 3. **缺失判定与计算**　空字段、`NaN`、`NULL` 等按 pandas 默认规则计为缺失，仅含空格的字符串和字面值 `\N` 按文本处理。字段缺失率为该字段的缺失行数除以成功读取的总行数。个股缺失率为该证券的缺失单元格数除以该证券行数与参检字段数的乘积。
-4. **终端排名**　`--topk` 按个股缺失率降序列出证券，默认 10 只。`--field_topk` 对每个有缺失的字段按缺失行数降序列出证券，默认 3 只。任一参数设为 `0` 可关闭对应排名。
-5. **完整明细**　`--nan_detail_out` 导出缺失计数 CSV。每行列出证券代码（`Stock`）、该证券总行数（`Rows`）和各字段的缺失行数。输出可写入输入目录的子目录或其他目录。[字段缺失率检查脚本](tools/validation/check_stock_misssing_values.py)
+4. **检查报告**　默认以 Markdown 格式写入标准输出，使用管道表格展示统计结果，可重定向至 `.md` 文件。报告先显示检查概况，再列出有缺失的字段和证券。字段汇总标出该字段缺失行数最多的证券。证券按个股缺失率降序排列，`--topk` 默认显示前 10 只，设为 `0` 可关闭证券排名。
+5. **展开明细**　`--field_topk N` 默认为 `0`。设为正数时，每个字段按缺失行数列出前 N 只证券，同时显示该字段在各证券内的缺失率，以及各证券占该字段总缺失行数的比例。缺少整列的文件按缺失字段组合分组，每组最多显示 3 个文件名，超过时标注其余文件数。
+6. **导出计数**　`--nan_detail_out` 导出的 CSV 包含全部参检证券和字段。每行列出证券代码（`Stock`）、该证券总行数（`Rows`）和各字段的缺失行数。输出可写入输入目录的子目录或其他目录。[字段缺失率检查脚本](tools/validation/check_stock_misssing_values.py)
