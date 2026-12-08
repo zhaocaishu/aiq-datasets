@@ -171,16 +171,16 @@ python3 -m tools.processing.process_stock_intraday_features
 
 ## 数据质量检查
 
-交易日覆盖检查用于定位个股缺少哪几天的日线，字段缺失率统计用于定位 CSV 中哪些列缺值。两者均在终端输出报告。检查完成时返回 `0`，即使发现缺失也可正常完成。输入无效、文件处理失败或无法统计时返回非零退出码。
+交易日覆盖检查按股票定位缺少日线的交易日。字段缺失率检查按字段和证券代码统计已有记录中的缺失值。两项检查均在终端输出报告，正常完成时返回 `0`，输入无效、文件处理失败或无法统计时返回非零退出码。
 
 ### 交易日覆盖检查
 
 ```bash
 # 检查日历覆盖的全部日期
-python3 -m tools.validation.check_stock_missing_data --data_dir ./data
+python3 -m tools.validation.check_stock_daily_coverage --data_dir ./data
 
 # 检查指定区间，列出缺失率最高的 20 只股票及其缺失日期样例
-python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
+python3 -m tools.validation.check_stock_daily_coverage --data_dir ./data \
   --start_date 2008-01-01 --end_date 2025-12-31 --topk 20 --show_dates
 ```
 
@@ -202,21 +202,28 @@ python3 -m tools.validation.check_stock_missing_data --data_dir ./data \
 | 日线记录缺失率 | 所有参检股票的缺失记录总数 ÷ 应有记录总数，每只股票每个应有交易日计一条。应有记录总数为零时显示「不适用」 |
 | 个股缺失率 | 该股缺少日线的应有交易日数 ÷ 该股应有交易日数。应有交易日数为零时记为零 |
 
-明细仅列出存在缺口的股票，按个股缺失率降序排列，默认显示前 10 只及各自的首个缺失日。`--topk` 调整数量，设为 `0` 仅显示汇总。`--show_dates` 展开排名中每只股票最早的 10 个缺失日期。[交易日覆盖检查脚本](tools/validation/check_stock_missing_data.py)
+明细仅列出存在缺口的股票，按个股缺失率降序排列，默认显示前 10 只及各自的首个缺失日。`--topk` 调整数量，设为 `0` 仅显示汇总。`--show_dates` 展开排名中每只股票最早的 10 个缺失日期。[交易日覆盖检查脚本](tools/validation/check_stock_daily_coverage.py)
 
-### 字段缺失率统计
+### 字段缺失率检查
 
 ```bash
 # 股票日线标准字段及扩展列
-python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/stock/daily --schema daily
+python3 -m tools.validation.check_stock_misssing_values --input_dir ./data/features/stock/daily --schema daily
 
 # 分钟行情标准字段及扩展列
-python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/stock/5min --schema minute
+python3 -m tools.validation.check_stock_misssing_values --input_dir ./data/features/stock/5min --schema minute
 
 # 通用 CSV，按实际字段并集统计（以指数日线为例）
-python3 -m tools.validation.check_stock_nan_percentage --input_dir ./data/features/index/daily
+python3 -m tools.validation.check_stock_misssing_values --input_dir ./data/features/index/daily
+
+# 查看缺失率最高的 20 只股票，每个字段列出缺失行数最多的 5 只，并导出完整缺失计数
+python3 -m tools.validation.check_stock_misssing_values --input_dir ./data/features/stock/daily \
+  --schema daily --topk 20 --field_topk 5 \
+  --nan_detail_out ./data/field_missing_counts.csv
 ```
 
-- **统计范围**　扫描指定目录当前层级的所有 CSV。省略 `--schema` 时取成功读取文件的字段并集，指定 `daily` 或 `minute` 时再加入对应标准字段。
-- **计算口径**　字段缺失率 = 该字段的缺失行数 ÷ 成功读取的总行数。某个文件缺少整列时，该文件的全部行均计入该字段的缺失行数。
-- **空值识别**　按 pandas 默认 CSV 规则处理。空字段、`NaN`、`NULL` 计为缺失，仅含空格的字符串和字面值 `\N` 按文本处理。[字段缺失率统计脚本](tools/validation/check_stock_nan_percentage.py)
+1. **统计范围**　扫描输入目录当前层级的 CSV。省略 `--schema` 时取成功读取文件的字段并集，指定 `daily` 或 `minute` 时再加入对应标准字段。报告列出缺少整列的文件，该文件全部行均计入相应字段的缺失数。
+2. **证券归属**　每个文件按 `Instrument` 中唯一有效的证券代码归集，同一代码的多个文件合并统计。缺少该列时使用文件名（不含扩展名）。列存在但没有有效代码或包含多个代码时，该文件报错。
+3. **缺失判定与计算**　空字段、`NaN`、`NULL` 等按 pandas 默认规则计为缺失，仅含空格的字符串和字面值 `\N` 按文本处理。字段缺失率为该字段的缺失行数除以成功读取的总行数。个股缺失率为该证券的缺失单元格数除以该证券行数与参检字段数的乘积。
+4. **终端排名**　`--topk` 按个股缺失率降序列出证券，默认 10 只。`--field_topk` 对每个有缺失的字段按缺失行数降序列出证券，默认 3 只。任一参数设为 `0` 可关闭对应排名。
+5. **完整明细**　`--nan_detail_out` 导出缺失计数 CSV。每行列出证券代码（`Stock`）、该证券总行数（`Rows`）和各字段的缺失行数。输出可写入输入目录的子目录或其他目录。[字段缺失率检查脚本](tools/validation/check_stock_misssing_values.py)
