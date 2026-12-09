@@ -170,13 +170,18 @@ def read_industries(cursor):
 
 
 def industry_on(day, periods):
-    """返回交易日有效的唯一行业分类，无匹配或分类冲突时留空。"""
-    matches = {
-        classes
-        for start, end, classes in periods
-        if start <= day and (end is None or day <= end)
-    }
-    return matches.pop() if len(matches) == 1 else (None, None)
+    """分别返回交易日有效记录中唯一可识别的一级、二级行业编码。"""
+    l1_codes, l2_codes = set(), set()
+    for start, end, (l1, l2) in periods:
+        if start <= day and (end is None or day <= end):
+            if l1 is not None:
+                l1_codes.add(l1)
+            if l2 is not None:
+                l2_codes.add(l2)
+    return (
+        l1_codes.pop() if len(l1_codes) == 1 else None,
+        l2_codes.pop() if len(l2_codes) == 1 else None,
+    )
 
 
 def write_stock_csv(path, rows, market_class, list_date, periods):
