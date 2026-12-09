@@ -167,20 +167,13 @@ def read_industries(cursor):
     return periods
 
 
-def industry_on(day, periods, list_date=None):
-    """按交易日匹配行业，上市日至最早有效区间之前沿用该区间的分类。"""
+def industry_on(day, periods):
+    """返回交易日有效的唯一行业分类，无匹配或分类冲突时留空。"""
     matches = {
         classes
         for start, end, classes in periods
         if start <= day and (end is None or day <= end)
     }
-    if not matches and list_date and list_date <= day:
-        first_in_date = min(
-            (start for start, end, _ in periods if end is None or start <= end),
-            default=None,
-        )
-        if first_in_date and day < first_in_date:
-            return industry_on(first_in_date, periods)
     return matches.pop() if len(matches) == 1 else (None, None)
 
 
@@ -199,7 +192,7 @@ def write_stock_csv(path, rows, market_class, list_date, periods):
                 if day is None or day == previous_day:
                     raise ValueError(f"{path.stem} 的日线日期无效或重复: {day}")
                 previous_day = day
-                l1, l2 = industry_on(day, periods, list_date)
+                l1, l2 = industry_on(day, periods)
                 writer.writerow((*row, market_class, l1, l2, list_date))
             if previous_day is None:
                 raise ValueError(f"{path.stem} 在导出期间已没有行情记录")

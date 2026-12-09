@@ -104,7 +104,7 @@ python3 -m tools.export.stock_daily --save_dir ./data
 | `Mfd_inflow_vol_ratio` | 净流入量占成交量的比例，按 `moneyflow.net_mf_vol / NULLIF(daily.vol, 0)` 计算，两者单位均为手。 |
 | `Mfd_large_amount_ratio` | 分别合计大单与特大单的买入、卖出金额，按 `(买入金额 − 卖出金额) / (买入金额 + 卖出金额)` 计算。 |
 | `Mkt_class` | 按名录快照的板块编码。科创板、创业板为 `0`，主板、中小板为 `1`，其他值留空。 |
-| `Ind_class_l1`、`Ind_class_l2` | 按交易日匹配申万行业表 `ts_idx_index_member_all`。从上市日（含）至首条有效记录的纳入日（不含），回填该记录的行业编码。其余日期按实际区间匹配，含纳入日和剔除日，`out_date` 为空表示持续有效。区间无匹配、分类冲突或名称无法编码时，相应字段留空。回填值使用了后来的行业信息。 |
+| `Ind_class_l1`、`Ind_class_l2` | 按交易日匹配申万行业表 `ts_idx_index_member_all` 的有效区间，含纳入日和剔除日，`out_date` 为空表示持续有效。当日无有效记录或分类冲突时，两级行业均留空；行业名称无法编码时，对应层级留空。 |
 | `List_date` | 股票名录中的上市日期，格式为 `YYYY-MM-DD`，源值缺失时留空。 |
 
 两个资金流向比例在分母为零或任一输入缺失时均留空。
