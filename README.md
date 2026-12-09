@@ -100,7 +100,7 @@ python3 -m tools.export.stock_daily --save_dir ./data
 | 日线字段 | 定义 |
 | --- | --- |
 | `Is_st` | 当日 ST 名单中有该股票为 `1`，其余为 `0`。该标志依赖历史名单的完整性。 |
-| `Is_suspend` | 当日有 `suspend_type='S'` 且 `suspend_timing` 为空的记录为 `1`，其余为 `0`。仅标注已有日线。 |
+| `Is_suspend` | 全天停牌标志，仅标注已有日线。成交量或成交额任一大于 0 时记为 `0`。其余情况下，若当日有 `suspend_type='S'` 且 `suspend_timing` 为空的记录，则记为 `1`，否则记为 `0`。 |
 | `Mfd_inflow_vol_ratio` | 净流入量占成交量的比例，按 `moneyflow.net_mf_vol / NULLIF(daily.vol, 0)` 计算，两者单位均为手。 |
 | `Mfd_large_amount_ratio` | 分别合计大单与特大单的买入、卖出金额，按 `(买入金额 − 卖出金额) / (买入金额 + 卖出金额)` 计算。 |
 | `Mkt_class` | 按名录快照的板块编码。科创板、创业板为 `0`，主板、中小板为 `1`，其他值留空。 |

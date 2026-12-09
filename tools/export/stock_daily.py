@@ -120,9 +120,11 @@ def daily_query(tables):
         "AND st.trade_date = d.trade_date) AS Is_st"
     )
     columns.append(
-        "EXISTS (SELECT 1 FROM ts_quotation_suspend_d s "
+        "CASE WHEN d.vol > 0 OR d.amount > 0 THEN 0 "
+        "ELSE EXISTS (SELECT 1 FROM ts_quotation_suspend_d s "
         "WHERE s.ts_code = d.ts_code AND s.trade_date = d.trade_date "
-        "AND s.suspend_type = 'S' AND COALESCE(TRIM(s.suspend_timing), '') = '') AS Is_suspend"
+        "AND s.suspend_type = 'S' AND COALESCE(TRIM(s.suspend_timing), '') = '') "
+        "END AS Is_suspend"
     )
     return (
         f"SELECT {', '.join(columns)} FROM ts_quotation_daily d "
